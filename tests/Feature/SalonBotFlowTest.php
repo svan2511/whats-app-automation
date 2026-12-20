@@ -1,0 +1,612 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\BookingStatus;
+use App\Enums\BotStep;
+use App\Models\Booking;
+use App\Models\Customer;
+use App\Models\Service;
+use App\Models\WhatsappSession;
+use App\Services\SalonBotService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class SalonBotFlowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const PHONE = '919876543210';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Carbon::setTestNow(Carbon::parse('2026-12-20 09:00:00'));
+
+        config([
+            'whatsapp.api_version' => 'v21.0',
+            'whatsapp.phone_number_id' => '1234567890',
+            'whatsapp.access_token' => 'test-access-token',
+        ]);
+
+        Http::fake([
+            'graph.facebook.com/*' => Http::response([
+                'messaging_product' => 'whatsapp',
+                'messages' => [['id' => 'wamid.outgoing']],
+            ], 200),
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+
+        parent::tearDown();
+    }
+
+    public function test_greeting_sends_welcome_menu_with_three_buttons(): void
+    {
+        $this->bot()->handleMessage('98765 43210', 'Hi!');
+
+        $message = $this->lastSentMessage();
+
+        $this->assertSame('interactive', $message['type']);
+        $this->assertSame('button', $message['interactive']['type']);
+        $this->assertStringContainsString('Welcome to Amarpali Beauty Studio!', $message['interactive']['body']['text']);
+
+        $buttons = array_column($message['interactive']['action']['buttons'], 'reply');
+        $this->assertSame(['btn_book', 'btn_services', 'btn_my_bookings'], array_column($buttons, 'id'));
+        $this->assertSame(['Book Appointment', 'Services & Prices', 'My Bookings'], array_column($buttons, 'title'));
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::Idle, $session->current_step);
+        $this->assertSame([], $session->payload);
+        $this->assertNotNull($session->last_interaction_at);
+    }
+
+    public function test_services_and_prices_lists_active_services_grouped_by_category(): void
+    {
+        Service::factory()->create(['name' => 'Haircut & Styling', 'category' => 'Hair', 'duration_minutes' => 45, 'price' => 350]);
+        Service::factory()->create(['name' => 'Gold Facial', 'category' => 'Skin', 'duration_minutes' => 60, 'price' => 1200]);
+        Service::factory()->create(['name' => 'Manicure & Pedicure', 'category' => 'Spa', 'duration_minutes' => 60, 'price' => 700]);
+        Service::factory()->inactive()->create(['name' => 'Bridal Makeup Trial', 'category' => 'Makeup', 'duration_minutes' => 90, 'price' => 2500]);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_services');
+
+        $messages = $this->sentMessages();
+        $this->assertCount(2, $messages);
+
+        $pricesText = $messages[0]['text']['body'];
+
+        $this->assertStringContainsString('*Services & Prices*', $pricesText);
+        $this->assertStringContainsString("*Hair*\n• Haircut & Styling – ₹350 • 45 min", $pricesText);
+        $this->assertStringContainsString("*Skin*\n• Gold Facial – ₹1,200 • 60 min", $pricesText);
+        $this->assertStringContainsString("*Spa*\n• Manicure & Pedicure – ₹700 • 60 min", $pricesText);
+        $this->assertStringNotContainsString('Bridal Makeup Trial', $pricesText);
+        $this->assertStringContainsString('Reply *BOOK*', $pricesText);
+
+        $followUp = $messages[1];
+        $this->assertSame('interactive', $followUp['type']);
+        $this->assertSame('button', $followUp['interactive']['type']);
+        $buttons = array_column($followUp['interactive']['action']['buttons'], 'reply');
+        $this->assertSame([['id' => 'btn_book', 'title' => 'Book Now']], $buttons);
+
+        $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_book_button_sends_service_list_and_sets_selecting_service_step(): void
+    {
+        $haircut = Service::factory()->create(['name' => 'Haircut & Styling', 'category' => 'Hair', 'duration_minutes' => 45, 'price' => 350]);
+        $facial = Service::factory()->create(['name' => 'Gold Facial', 'category' => 'Skin', 'duration_minutes' => 60, 'price' => 1200]);
+        Service::factory()->inactive()->create(['name' => 'Hidden Service', 'category' => 'Spa', 'duration_minutes' => 30, 'price' => 100]);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('interactive', $message['type']);
+        $this->assertSame('list', $message['interactive']['type']);
+        $this->assertSame('Select Service', $message['interactive']['action']['button']);
+
+        $sections = $message['interactive']['action']['sections'];
+        $this->assertCount(2, $sections);
+        $this->assertSame('Hair', $sections[0]['title']);
+        $this->assertSame([
+            'id' => 'svc_'.$haircut->id,
+            'title' => 'Haircut & Styling',
+            'description' => '₹350 • 45 min',
+        ], $sections[0]['rows'][0]);
+        $this->assertSame('Skin', $sections[1]['title']);
+        $this->assertSame('svc_'.$facial->id, $sections[1]['rows'][0]['id']);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingService, $session->current_step);
+        $this->assertSame([], $session->payload);
+    }
+
+    public function test_selecting_a_service_sends_three_date_buttons(): void
+    {
+        $service = Service::factory()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('interactive', $message['type']);
+        $this->assertSame('button', $message['interactive']['type']);
+
+        $buttons = array_column($message['interactive']['action']['buttons'], 'reply');
+
+        $this->assertSame([
+            'id' => 'date_2026-12-20',
+            'title' => 'Today (20 Dec)',
+        ], $buttons[0]);
+        $this->assertSame([
+            'id' => 'date_2026-12-21',
+            'title' => 'Tomorrow (21 Dec)',
+        ], $buttons[1]);
+        $this->assertSame([
+            'id' => 'date_2026-12-22',
+            'title' => 'Day After (22 Dec)',
+        ], $buttons[2]);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingDate, $session->current_step);
+        $this->assertSame(['service_id' => $service->id], $session->payload);
+    }
+
+    public function test_time_slots_exclude_pending_and_confirmed_bookings_only(): void
+    {
+        $service = Service::factory()->create(['name' => 'Gold Facial', 'duration_minutes' => 60, 'price' => 1200]);
+        $date = today()->addDay()->toDateString();
+
+        $customer = Customer::factory()->create();
+
+        Booking::factory()->for($customer)->for($service)->confirmed()->create(['booking_date' => $date, 'booking_time' => '11:00:00']);
+        Booking::factory()->for($customer)->for($service)->pending()->create(['booking_date' => $date, 'booking_time' => '15:00:00']);
+        Booking::factory()->for($customer)->for($service)->cancelled()->create(['booking_date' => $date, 'booking_time' => '16:00:00']);
+        Booking::factory()->for($customer)->for($service)->completed()->create(['booking_date' => $date, 'booking_time' => '17:00:00']);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+        $this->bot()->handleMessage(self::PHONE, null, 'date_'.$date);
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('list', $message['interactive']['type']);
+        $this->assertStringContainsString('Available slots for', $message['interactive']['body']['text']);
+
+        $rows = $message['interactive']['action']['sections'][0]['rows'];
+        $rowIds = array_column($rows, 'id');
+
+        $this->assertSame([
+            'time_10:00',
+            'time_12:00',
+            'time_13:00',
+            'time_14:00',
+            'time_16:00',
+            'time_17:00',
+            'time_18:00',
+            'time_19:00',
+        ], $rowIds);
+
+        $this->assertSame('10:00 AM', $rows[0]['title']);
+        $this->assertSame('Gold Facial • 60 min', $rows[0]['description']);
+        $this->assertSame('7:00 PM', $rows[array_key_last($rows)]['title']);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingTime, $session->current_step);
+        $this->assertSame($date, $session->payload['date']);
+    }
+
+    public function test_new_customer_full_booking_flow_asks_name_then_confirms_booking(): void
+    {
+        $service = Service::factory()->create([
+            'name' => 'Gold Facial',
+            'category' => 'Skin',
+            'duration_minutes' => 60,
+            'price' => 1200,
+        ]);
+        $tomorrow = today()->addDay()->toDateString();
+
+        $this->bot()->handleMessage(self::PHONE, 'Hi');
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+        $this->bot()->handleMessage(self::PHONE, null, 'date_'.$tomorrow);
+        $this->bot()->handleMessage(self::PHONE, null, 'time_11:00');
+
+        $namePrompt = $this->lastSentMessage();
+        $this->assertSame('text', $namePrompt['type']);
+        $this->assertStringContainsString('Gold Facial', $namePrompt['text']['body']);
+        $this->assertStringContainsString('11:00 AM', $namePrompt['text']['body']);
+        $this->assertStringContainsString('₹1,200', $namePrompt['text']['body']);
+        $this->assertStringContainsString('Please reply with your full name to confirm.', $namePrompt['text']['body']);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::EnteringName, $session->current_step);
+        $this->assertSame([
+            'service_id' => $service->id,
+            'date' => $tomorrow,
+            'time' => '11:00:00',
+        ], $session->payload);
+
+        $this->bot()->handleMessage(self::PHONE, '  Anjali   Gupta ');
+
+        $confirmation = $this->lastSentMessage();
+        $this->assertSame('text', $confirmation['type']);
+        $body = $confirmation['text']['body'];
+        $this->assertStringContainsString('Booking Confirmed', $body);
+        $this->assertStringContainsString('ABS-1001', $body);
+        $this->assertStringContainsString('Gold Facial', $body);
+        $this->assertStringContainsString(today()->addDay()->format('D, d M Y'), $body);
+        $this->assertStringContainsString('11:00 AM', $body);
+        $this->assertStringContainsString('₹1,200', $body);
+        $this->assertStringContainsString((string) config('whatsapp.studio_address'), $body);
+
+        $customer = Customer::query()->firstWhere('phone', self::PHONE);
+        $this->assertNotNull($customer);
+        $this->assertSame('Anjali Gupta', $customer->name);
+
+        $this->assertDatabaseHas('bookings', [
+            'booking_code' => 'ABS-1001',
+            'customer_id' => $customer->id,
+            'service_id' => $service->id,
+            'booking_date' => $tomorrow,
+            'booking_time' => '11:00:00',
+            'status' => 'confirmed',
+            'reminder_sent' => false,
+        ]);
+
+        $session->refresh();
+        $this->assertSame(BotStep::Idle, $session->current_step);
+        $this->assertSame([], $session->payload);
+    }
+
+    public function test_existing_customer_skips_name_prompt_and_booking_code_increments(): void
+    {
+        $service = Service::factory()->create(['name' => 'Hair Spa', 'duration_minutes' => 60, 'price' => 800]);
+        $customer = Customer::factory()->create(['name' => 'Priya Sharma', 'phone' => self::PHONE]);
+        $tomorrow = today()->addDay()->toDateString();
+
+        Booking::factory()->for($customer)->for($service)->confirmed()->create([
+            'booking_code' => 'ABS-1005',
+            'booking_date' => $tomorrow,
+            'booking_time' => '17:00:00',
+        ]);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+        $this->bot()->handleMessage(self::PHONE, null, 'date_'.$tomorrow);
+        $this->bot()->handleMessage(self::PHONE, null, 'time_10:00');
+
+        $confirmation = $this->lastSentMessage();
+        $this->assertSame('text', $confirmation['type']);
+        $this->assertStringContainsString('ABS-1006', $confirmation['text']['body']);
+        $this->assertStringContainsString('Hair Spa', $confirmation['text']['body']);
+        $this->assertStringContainsString('10:00 AM', $confirmation['text']['body']);
+
+        $this->assertDatabaseHas('bookings', [
+            'booking_code' => 'ABS-1006',
+            'customer_id' => $customer->id,
+            'booking_date' => $tomorrow,
+            'booking_time' => '10:00:00',
+            'status' => 'confirmed',
+        ]);
+
+        $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_invalid_service_selection_reprompts_the_service_list(): void
+    {
+        $service = Service::factory()->create(['name' => 'Haircut & Styling']);
+        $inactive = Service::factory()->inactive()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleMessage(self::PHONE, 'Haircut please');
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertSame('text', $messages[0]['type']);
+        $this->assertStringContainsString('Please choose a service from the list below.', $messages[0]['text']['body']);
+        $this->assertSame('list', $messages[1]['interactive']['type']);
+        $this->assertSame('svc_'.$service->id, $messages[1]['interactive']['action']['sections'][0]['rows'][0]['id']);
+        $this->assertSame(BotStep::SelectingService, $this->botSession(self::PHONE)->current_step);
+
+        $sentBefore = count($this->sentMessages());
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$inactive->id);
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertSame('list', $messages[1]['interactive']['type']);
+        $this->assertSame(BotStep::SelectingService, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_invalid_date_selection_reprompts_the_date_buttons(): void
+    {
+        $service = Service::factory()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleMessage(self::PHONE, null, 'date_2020-01-01');
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString('Please choose one of the available dates below.', $messages[0]['text']['body']);
+        $this->assertSame('button', $messages[1]['interactive']['type']);
+        $this->assertSame(BotStep::SelectingDate, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_all_slots_booked_prompts_for_another_date(): void
+    {
+        $service = Service::factory()->create();
+        $tomorrow = today()->addDay()->toDateString();
+
+        foreach ($this->bot()->availableTimeSlots(today()->addDay()) as $slot) {
+            Booking::factory()->for($service)->confirmed()->create([
+                'booking_date' => $tomorrow,
+                'booking_time' => $slot.':00',
+            ]);
+        }
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleMessage(self::PHONE, null, 'date_'.$tomorrow);
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString('are already booked. Please choose another date.', $messages[0]['text']['body']);
+        $this->assertSame('button', $messages[1]['interactive']['type']);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingDate, $session->current_step);
+        $this->assertSame($service->id, $session->payload['service_id']);
+    }
+
+    public function test_slot_taken_between_time_selection_and_name_entry_is_rejected(): void
+    {
+        $service = Service::factory()->create(['name' => 'Hair Spa']);
+        $tomorrow = today()->addDay()->toDateString();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+        $this->bot()->handleMessage(self::PHONE, null, 'date_'.$tomorrow);
+        $this->bot()->handleMessage(self::PHONE, null, 'time_10:00');
+
+        Booking::factory()->for($service)->confirmed()->create([
+            'booking_date' => $tomorrow,
+            'booking_time' => '10:00:00',
+        ]);
+
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleMessage(self::PHONE, 'Riya Sen');
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString('just booked by someone else', $messages[0]['text']['body']);
+        $this->assertSame('list', $messages[1]['interactive']['type']);
+
+        $rowIds = array_column($messages[1]['interactive']['action']['sections'][0]['rows'], 'id');
+        $this->assertNotContains('time_10:00', $rowIds);
+
+        $this->assertDatabaseCount('bookings', 1);
+        $this->assertSame(BotStep::SelectingTime, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_my_bookings_lists_only_upcoming_active_bookings_for_the_customer(): void
+    {
+        $service = Service::factory()->create(['name' => 'Gold Facial', 'price' => 1200]);
+        $customer = Customer::factory()->create(['phone' => self::PHONE]);
+
+        Booking::factory()->for($customer)->for($service)->confirmed()->create([
+            'booking_code' => 'ABS-2001',
+            'booking_date' => today()->addDay()->toDateString(),
+            'booking_time' => '11:00:00',
+        ]);
+        Booking::factory()->for($customer)->for($service)->pending()->create([
+            'booking_code' => 'ABS-2002',
+            'booking_date' => today()->toDateString(),
+            'booking_time' => '16:00:00',
+        ]);
+        Booking::factory()->for($customer)->for($service)->cancelled()->create([
+            'booking_code' => 'ABS-2003',
+            'booking_date' => today()->addDay()->toDateString(),
+            'booking_time' => '12:00:00',
+        ]);
+        Booking::factory()->for($customer)->for($service)->completed()->create([
+            'booking_code' => 'ABS-2004',
+            'booking_date' => today()->subDay()->toDateString(),
+            'booking_time' => '12:00:00',
+        ]);
+        Booking::factory()->for($service)->confirmed()->create([
+            'booking_code' => 'ABS-2005',
+            'booking_date' => today()->addDay()->toDateString(),
+            'booking_time' => '13:00:00',
+        ]);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_my_bookings');
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('text', $message['type']);
+
+        $body = $message['text']['body'];
+        $this->assertStringContainsString('Your Upcoming Bookings', $body);
+        $this->assertStringContainsString('ABS-2001', $body);
+        $this->assertStringContainsString('ABS-2002', $body);
+        $this->assertStringContainsString('Gold Facial', $body);
+        $this->assertStringContainsString('11:00 AM', $body);
+        $this->assertStringContainsString('Confirmed', $body);
+        $this->assertStringContainsString('Pending', $body);
+        $this->assertStringNotContainsString('ABS-2003', $body);
+        $this->assertStringNotContainsString('ABS-2004', $body);
+        $this->assertStringNotContainsString('ABS-2005', $body);
+
+        $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_my_bookings_without_bookings_sends_empty_state_with_book_button(): void
+    {
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_my_bookings');
+
+        $messages = $this->sentMessages();
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString('no upcoming bookings', $messages[0]['text']['body']);
+        $this->assertSame('button', $messages[1]['interactive']['type']);
+        $this->assertSame('btn_book', $messages[1]['interactive']['action']['buttons'][0]['reply']['id']);
+    }
+
+    public function test_welcome_keyword_resets_an_in_progress_session(): void
+    {
+        WhatsappSession::factory()->create([
+            'phone' => self::PHONE,
+            'current_step' => BotStep::SelectingTime,
+            'payload' => ['service_id' => 1, 'date' => today()->addDay()->toDateString()],
+        ]);
+
+        $this->bot()->handleMessage(self::PHONE, 'Menu!');
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('button', $message['interactive']['type']);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::Idle, $session->current_step);
+        $this->assertSame([], $session->payload);
+    }
+
+    public function test_unsupported_message_types_get_a_helpful_reply(): void
+    {
+        $this->bot()->handleIncomingMessage([
+            'from' => self::PHONE,
+            'id' => 'wamid.image',
+            'timestamp' => '1766200000',
+            'type' => 'image',
+            'image' => ['id' => 'media-id', 'mime_type' => 'image/jpeg'],
+        ]);
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('text', $message['type']);
+        $this->assertStringContainsString('only read text messages', $message['text']['body']);
+    }
+
+    public function test_full_booking_conversation_through_webhook_endpoint(): void
+    {
+        $service = Service::factory()->create(['name' => 'Bridal Makeup Trial', 'price' => 2500]);
+        $tomorrow = today()->addDay()->toDateString();
+
+        $this->postWebhookMessage($this->textMessage('Hi'));
+        $this->postWebhookMessage($this->interactiveMessage('button_reply', 'btn_book', 'Book Appointment'));
+        $this->postWebhookMessage($this->interactiveMessage('list_reply', 'svc_'.$service->id, 'Bridal Makeup Trial'));
+        $this->postWebhookMessage($this->interactiveMessage('button_reply', 'date_'.$tomorrow, 'Tomorrow'));
+        $this->postWebhookMessage($this->interactiveMessage('list_reply', 'time_10:00', '10:00 AM'));
+        $this->postWebhookMessage($this->textMessage('Sneha Patil'));
+
+        $customer = Customer::query()->firstWhere('phone', self::PHONE);
+        $this->assertNotNull($customer);
+        $this->assertSame('Sneha Patil', $customer->name);
+
+        $booking = Booking::query()->firstWhere('booking_code', 'ABS-1001');
+        $this->assertNotNull($booking);
+        $this->assertSame(BookingStatus::Confirmed, $booking->status);
+        $this->assertSame($tomorrow, $booking->booking_date->toDateString());
+        $this->assertSame('10:00:00', $booking->booking_time);
+        $this->assertSame($customer->id, $booking->customer_id);
+
+        $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
+    }
+
+    private function bot(): SalonBotService
+    {
+        return app(SalonBotService::class);
+    }
+
+    private function botSession(string $phone): WhatsappSession
+    {
+        return WhatsappSession::query()->where('phone', $phone)->firstOrFail();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function sentMessages(): array
+    {
+        return Http::recorded()
+            ->map(fn (array $pair): array => $pair[0]->data())
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function lastSentMessage(): array
+    {
+        $messages = $this->sentMessages();
+        $this->assertNotEmpty($messages, 'Expected at least one WhatsApp message to be sent.');
+
+        return $messages[array_key_last($messages)];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function textMessage(string $body): array
+    {
+        return [
+            'from' => self::PHONE,
+            'id' => 'wamid.in.'.uniqid(),
+            'timestamp' => (string) now()->timestamp,
+            'type' => 'text',
+            'text' => ['body' => $body],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function interactiveMessage(string $replyType, string $id, string $title): array
+    {
+        return [
+            'from' => self::PHONE,
+            'id' => 'wamid.in.'.uniqid(),
+            'timestamp' => (string) now()->timestamp,
+            'type' => 'interactive',
+            'interactive' => [
+                'type' => $replyType,
+                $replyType => ['id' => $id, 'title' => $title],
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     */
+    private function postWebhookMessage(array $message): void
+    {
+        $this->postJson('/webhooks/whatsapp', [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => 'WABA_ID',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'messaging_product' => 'whatsapp',
+                        'metadata' => [
+                            'display_phone_number' => '15550000000',
+                            'phone_number_id' => '1234567890',
+                        ],
+                        'messages' => [$message],
+                    ],
+                ]],
+            ]],
+        ])->assertOk();
+    }
+}
