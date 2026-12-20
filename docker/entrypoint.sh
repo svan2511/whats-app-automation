@@ -19,7 +19,10 @@ until php artisan migrate --force --no-interaction; do
     sleep 3
 done
 
-if [ "${SEED_DATABASE:-false}" = "true" ]; then
+if [ "${SEED_DATABASE:-true}" = "false" ]; then
+    echo "Skipping database seeding (SEED_DATABASE=false)."
+else
+    echo "Seeding database..."
     php artisan db:seed --force --no-interaction
 fi
 
