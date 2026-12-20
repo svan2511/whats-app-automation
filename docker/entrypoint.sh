@@ -23,6 +23,7 @@ if [ "${SEED_DATABASE:-false}" = "true" ]; then
     php artisan db:seed --force --no-interaction
 fi
 
+php artisan package:discover --no-interaction
 php artisan optimize
 
 php artisan schedule:work --no-interaction &
