@@ -77,7 +77,7 @@ class SendBookingRemindersTest extends TestCase
                 && str_contains($text, 'Priya Sharma')
                 && str_contains($text, 'ABS-5001')
                 && str_contains($text, 'Gold Facial')
-                && str_contains($text, 'today')
+                && str_contains($text, 'Today')
                 && str_contains($text, '11:30 AM')
                 && str_contains($text, (string) config('whatsapp.studio_address'));
         });

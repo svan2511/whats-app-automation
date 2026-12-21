@@ -24,6 +24,24 @@ return [
 
     'api_url' => env('WHATSAPP_API_URL', 'https://graph.facebook.com'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Message Branding
+    |--------------------------------------------------------------------------
+    |
+    | Interactive button messages show a branded header image whenever the
+    | resolved URL is public HTTPS (images are fetched by Meta over HTTPS).
+    | Otherwise the studio name is used as a text header. List messages
+    | always use a text header because WhatsApp only allows text there.
+    |
+    */
+
+    'header_image_url' => env('WHATSAPP_HEADER_IMAGE_URL'),
+
+    'header_image_path' => 'images/amarpali-banner.png',
+
+    'message_footer' => env('WHATSAPP_MESSAGE_FOOTER', 'Amarpali Beauty Studio • Raipur'),
+
     'studio_name' => env('STUDIO_NAME', 'Amarpali Beauty Studio'),
 
     'studio_address' => env(

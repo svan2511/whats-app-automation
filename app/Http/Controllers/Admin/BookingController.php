@@ -129,12 +129,21 @@ class BookingController extends Controller
                 '✅ *Booking Confirmed*',
                 '',
                 $greeting,
+                'Great news — your appointment is all set! ✨',
                 '',
-                "Your booking *{$code}* for *{$serviceName}* is confirmed for {$date} at {$time}.",
+                '━━━━━━━━━━━━━━━━',
+                '🎟️ *Booking ID:* '.$code,
+                '💆 *Service:* '.$serviceName,
+                '📅 *Date:* '.$date,
+                '🕰️ *Time:* '.$time,
+                '━━━━━━━━━━━━━━━━',
                 '',
-                '📍 '.config('whatsapp.studio_address'),
+                'Your visit is confirmed for the slot above — we can\'t wait to pamper you! 💫',
                 '',
-                'See you soon! ✨',
+                '📍 *Studio Address:*',
+                (string) config('whatsapp.studio_address'),
+                '',
+                'See you soon! 🌸',
             ]);
         }
 
@@ -142,10 +151,16 @@ class BookingController extends Controller
             '❌ *Booking Cancelled*',
             '',
             $greeting,
+            'Your booking has been cancelled as requested.',
             '',
-            "Your booking *{$code}* for *{$serviceName}* on {$date} at {$time} has been cancelled.",
+            '━━━━━━━━━━━━━━━━',
+            '🎟️ *Booking ID:* '.$code,
+            '💆 *Service:* '.$serviceName,
+            '📅 *Date:* '.$date,
+            '🕰️ *Time:* '.$time,
+            '━━━━━━━━━━━━━━━━',
             '',
-            'Reply *BOOK* to reschedule. We would love to see you soon! 💕',
+            'We\'d love to see you again — reply *BOOK* to reschedule. 💕',
         ]);
     }
 }

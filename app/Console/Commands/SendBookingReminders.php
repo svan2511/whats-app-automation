@@ -83,19 +83,27 @@ class SendBookingReminders extends Command
         $serviceName = $booking->service?->name ?? 'your appointment';
         $time = Carbon::parse($booking->booking_time)->format('g:i A');
         $date = $booking->startsAt()->isSameDay($now)
-            ? 'today'
-            : 'on '.$booking->booking_date->format('D, d M Y');
+            ? 'Today'
+            : $booking->booking_date->format('D, d M Y');
+        $customerName = $booking->customer?->name;
 
         return implode("\n", [
             '⏰ *Appointment Reminder*',
             '',
-            'Hi '.($booking->customer?->name ?? 'there').',',
+            filled($customerName) ? "Hi {$customerName}," : 'Hi there,',
+            'Your appointment is just around the corner! ✨',
             '',
-            "Your booking *{$booking->booking_code}* for *{$serviceName}* is scheduled {$date} at {$time}.",
+            '━━━━━━━━━━━━━━━━',
+            '🎟️ *Booking ID:* '.$booking->booking_code,
+            '💆 *Service:* '.$serviceName,
+            '📅 *When:* '.$date.' at '.$time,
+            '━━━━━━━━━━━━━━━━',
             '',
-            '📍 '.config('whatsapp.studio_address'),
+            '📍 *Studio Address:*',
+            (string) config('whatsapp.studio_address'),
             '',
-            'See you soon! ✨',
+            '💬 Need to reschedule? Simply reply *MENU*.',
+            "We can't wait to pamper you! 🌸",
         ]);
     }
 }

@@ -25,6 +25,10 @@ class WhatsAppService
 
     private const SECTION_TITLE_LIMIT = 24;
 
+    private const HEADER_TEXT_LIMIT = 60;
+
+    private const FOOTER_TEXT_LIMIT = 60;
+
     public function isConfigured(): bool
     {
         return filled(config('whatsapp.access_token')) && filled(config('whatsapp.phone_number_id'));
@@ -70,13 +74,17 @@ class WhatsAppService
             throw new InvalidArgumentException('An interactive button message requires at least one button.');
         }
 
+        $interactive = array_filter([
+            'type' => 'button',
+            'header' => $this->buttonHeader(),
+            'body' => ['text' => $bodyText],
+            'footer' => $this->footer(),
+            'action' => ['buttons' => $formattedButtons],
+        ], fn (mixed $value): bool => $value !== null);
+
         return $this->send($to, [
             'type' => 'interactive',
-            'interactive' => [
-                'type' => 'button',
-                'body' => ['text' => $bodyText],
-                'action' => ['buttons' => $formattedButtons],
-            ],
+            'interactive' => $interactive,
         ]);
     }
 
@@ -132,17 +140,85 @@ class WhatsAppService
             throw new InvalidArgumentException('An interactive list message requires at least one row.');
         }
 
+        $interactive = array_filter([
+            'type' => 'list',
+            'header' => $this->textHeader(),
+            'body' => ['text' => $bodyText],
+            'footer' => $this->footer(),
+            'action' => [
+                'button' => Str::limit($buttonLabel, self::LIST_BUTTON_LABEL_LIMIT, ''),
+                'sections' => $formattedSections,
+            ],
+        ], fn (mixed $value): bool => $value !== null);
+
         return $this->send($to, [
             'type' => 'interactive',
-            'interactive' => [
-                'type' => 'list',
-                'body' => ['text' => $bodyText],
-                'action' => [
-                    'button' => Str::limit($buttonLabel, self::LIST_BUTTON_LABEL_LIMIT, ''),
-                    'sections' => $formattedSections,
-                ],
-            ],
+            'interactive' => $interactive,
         ]);
+    }
+
+    /**
+     * Build the branded header for reply-button messages, falling back to text
+     * when no public HTTPS image URL is available.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function buttonHeader(): ?array
+    {
+        $imageUrl = $this->headerImageUrl();
+
+        if ($imageUrl !== null) {
+            return [
+                'type' => 'image',
+                'image' => ['link' => $imageUrl],
+            ];
+        }
+
+        return $this->textHeader();
+    }
+
+    /**
+     * @return array{type: string, text: string}|null
+     */
+    private function textHeader(): ?array
+    {
+        $studioName = trim((string) config('whatsapp.studio_name'));
+
+        if ($studioName === '') {
+            return null;
+        }
+
+        return [
+            'type' => 'text',
+            'text' => Str::limit($studioName, self::HEADER_TEXT_LIMIT, ''),
+        ];
+    }
+
+    private function headerImageUrl(): ?string
+    {
+        $imageUrl = trim((string) config('whatsapp.header_image_url'));
+
+        if ($imageUrl === '') {
+            $baseUrl = rtrim(trim((string) config('app.url')), '/');
+            $imagePath = ltrim((string) config('whatsapp.header_image_path', 'images/amarpali-banner.png'), '/');
+            $imageUrl = $baseUrl !== '' && $imagePath !== '' ? $baseUrl.'/'.$imagePath : '';
+        }
+
+        return str_starts_with(mb_strtolower($imageUrl), 'https://') ? $imageUrl : null;
+    }
+
+    /**
+     * @return array{text: string}|null
+     */
+    private function footer(): ?array
+    {
+        $footerText = trim((string) config('whatsapp.message_footer'));
+
+        if ($footerText === '') {
+            return null;
+        }
+
+        return ['text' => Str::limit($footerText, self::FOOTER_TEXT_LIMIT, '')];
     }
 
     /**

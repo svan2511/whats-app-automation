@@ -55,7 +55,7 @@ class SalonBotFlowTest extends TestCase
 
         $this->assertSame('interactive', $message['type']);
         $this->assertSame('button', $message['interactive']['type']);
-        $this->assertStringContainsString('Welcome to Amarpali Beauty Studio!', $message['interactive']['body']['text']);
+        $this->assertStringContainsString('Welcome to Amarpali Beauty Studio', $message['interactive']['body']['text']);
 
         $buttons = array_column($message['interactive']['action']['buttons'], 'reply');
         $this->assertSame(['btn_book', 'btn_services', 'btn_my_bookings'], array_column($buttons, 'id'));
@@ -82,9 +82,9 @@ class SalonBotFlowTest extends TestCase
         $pricesText = $messages[0]['text']['body'];
 
         $this->assertStringContainsString('*Services & Prices*', $pricesText);
-        $this->assertStringContainsString("*Hair*\n• Haircut & Styling – ₹350 • 45 min", $pricesText);
-        $this->assertStringContainsString("*Skin*\n• Gold Facial – ₹1,200 • 60 min", $pricesText);
-        $this->assertStringContainsString("*Spa*\n• Manicure & Pedicure – ₹700 • 60 min", $pricesText);
+        $this->assertStringContainsString("💇‍♀️ *Hair*\n• Haircut & Styling — ₹350 • ⏱ 45 min", $pricesText);
+        $this->assertStringContainsString("✨ *Skin*\n• Gold Facial — ₹1,200 • ⏱ 60 min", $pricesText);
+        $this->assertStringContainsString("🌿 *Spa*\n• Manicure & Pedicure — ₹700 • ⏱ 60 min", $pricesText);
         $this->assertStringNotContainsString('Bridal Makeup Trial', $pricesText);
         $this->assertStringContainsString('Reply *BOOK*', $pricesText);
 
@@ -234,8 +234,9 @@ class SalonBotFlowTest extends TestCase
         $this->bot()->handleMessage(self::PHONE, '  Anjali   Gupta ');
 
         $confirmation = $this->lastSentMessage();
-        $this->assertSame('text', $confirmation['type']);
-        $body = $confirmation['text']['body'];
+        $this->assertSame('interactive', $confirmation['type']);
+        $this->assertSame('button', $confirmation['interactive']['type']);
+        $body = $confirmation['interactive']['body']['text'];
         $this->assertStringContainsString('Booking Confirmed', $body);
         $this->assertStringContainsString('ABS-1001', $body);
         $this->assertStringContainsString('Gold Facial', $body);
@@ -243,6 +244,9 @@ class SalonBotFlowTest extends TestCase
         $this->assertStringContainsString('11:00 AM', $body);
         $this->assertStringContainsString('₹1,200', $body);
         $this->assertStringContainsString((string) config('whatsapp.studio_address'), $body);
+
+        $confirmationButtons = array_column($confirmation['interactive']['action']['buttons'], 'reply');
+        $this->assertSame(['btn_book', 'btn_my_bookings'], array_column($confirmationButtons, 'id'));
 
         $customer = Customer::query()->firstWhere('phone', self::PHONE);
         $this->assertNotNull($customer);
@@ -281,10 +285,11 @@ class SalonBotFlowTest extends TestCase
         $this->bot()->handleMessage(self::PHONE, null, 'time_10:00');
 
         $confirmation = $this->lastSentMessage();
-        $this->assertSame('text', $confirmation['type']);
-        $this->assertStringContainsString('ABS-1006', $confirmation['text']['body']);
-        $this->assertStringContainsString('Hair Spa', $confirmation['text']['body']);
-        $this->assertStringContainsString('10:00 AM', $confirmation['text']['body']);
+        $this->assertSame('interactive', $confirmation['type']);
+        $body = $confirmation['interactive']['body']['text'];
+        $this->assertStringContainsString('ABS-1006', $body);
+        $this->assertStringContainsString('Hair Spa', $body);
+        $this->assertStringContainsString('10:00 AM', $body);
 
         $this->assertDatabaseHas('bookings', [
             'booking_code' => 'ABS-1006',

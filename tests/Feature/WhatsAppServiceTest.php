@@ -166,4 +166,94 @@ class WhatsAppServiceTest extends TestCase
 
         Http::assertSentCount(1);
     }
+
+    public function test_button_message_uses_https_brand_header_image_and_footer(): void
+    {
+        config([
+            'whatsapp.studio_name' => 'Amarpali Beauty Studio',
+            'whatsapp.header_image_url' => 'https://cdn.example.com/amarpali-banner.png',
+            'whatsapp.message_footer' => 'Amarpali Beauty Studio • Raipur',
+        ]);
+
+        app(WhatsAppService::class)->sendInteractiveButtons('919876543210', 'Pick one', [
+            ['id' => 'btn_1', 'title' => 'Book Now'],
+        ]);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $interactive = $request->data()['interactive'] ?? [];
+
+            return ($interactive['header'] ?? null) === [
+                'type' => 'image',
+                'image' => ['link' => 'https://cdn.example.com/amarpali-banner.png'],
+            ]
+                && ($interactive['footer'] ?? null) === ['text' => 'Amarpali Beauty Studio • Raipur'];
+        });
+    }
+
+    public function test_button_message_uses_default_banner_from_https_app_url(): void
+    {
+        config([
+            'whatsapp.studio_name' => 'Amarpali Beauty Studio',
+            'whatsapp.header_image_url' => null,
+            'app.url' => 'https://amarpali-automation-api.onrender.com',
+        ]);
+
+        app(WhatsAppService::class)->sendInteractiveButtons('919876543210', 'Pick one', [
+            ['id' => 'btn_1', 'title' => 'Book Now'],
+        ]);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $interactive = $request->data()['interactive'] ?? [];
+
+            return ($interactive['header'] ?? null) === [
+                'type' => 'image',
+                'image' => ['link' => 'https://amarpali-automation-api.onrender.com/images/amarpali-banner.png'],
+            ];
+        });
+    }
+
+    public function test_button_message_falls_back_to_text_header_when_image_url_is_not_https(): void
+    {
+        config([
+            'whatsapp.studio_name' => 'Amarpali Beauty Studio',
+            'whatsapp.header_image_url' => null,
+            'app.url' => 'http://localhost:8000',
+        ]);
+
+        app(WhatsAppService::class)->sendInteractiveButtons('919876543210', 'Pick one', [
+            ['id' => 'btn_1', 'title' => 'Book Now'],
+        ]);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $interactive = $request->data()['interactive'] ?? [];
+
+            return ($interactive['header'] ?? null) === [
+                'type' => 'text',
+                'text' => 'Amarpali Beauty Studio',
+            ];
+        });
+    }
+
+    public function test_list_message_uses_text_header_and_footer(): void
+    {
+        config([
+            'whatsapp.studio_name' => 'Amarpali Beauty Studio',
+            'whatsapp.header_image_url' => 'https://cdn.example.com/amarpali-banner.png',
+            'whatsapp.message_footer' => 'Amarpali Beauty Studio • Raipur',
+        ]);
+
+        app(WhatsAppService::class)->sendInteractiveList('919876543210', 'Pick a slot', 'Open', [
+            ['title' => 'Slots', 'rows' => [['id' => 'row_1', 'title' => '10:00 AM']]],
+        ]);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $interactive = $request->data()['interactive'] ?? [];
+
+            return ($interactive['header'] ?? null) === [
+                'type' => 'text',
+                'text' => 'Amarpali Beauty Studio',
+            ]
+                && ($interactive['footer'] ?? null) === ['text' => 'Amarpali Beauty Studio • Raipur'];
+        });
+    }
 }

@@ -27,6 +27,8 @@ class SalonBotService
 
     private const TIME_PREFIX = 'time_';
 
+    private const DIVIDER = '━━━━━━━━━━━━━━━━';
+
     /**
      * @var array<int, string>
      */
@@ -95,7 +97,11 @@ class SalonBotService
 
         $this->whatsApp->sendTextMessage(
             $phone,
-            'I can only read text messages right now. 🙏 Reply *MENU* to see how I can help you.',
+            implode("\n", [
+                '🙈 *Oops! I can only read text messages right now.*',
+                '',
+                'Please reply *MENU* to see how I can help you. ✨',
+            ]),
         );
     }
 
@@ -217,7 +223,12 @@ class SalonBotService
 
         $this->whatsApp->sendInteractiveButtons(
             $phone,
-            'Welcome to Amarpali Beauty Studio! ✨ How can we help you today?',
+            implode("\n", [
+                '✨ *Welcome to '.$this->studioName().'* ✨',
+                '',
+                'Where beauty meets elegance. 💫',
+                'Book your appointment, explore our services, or check your upcoming visits — right here on WhatsApp.',
+            ]),
             [
                 ['id' => self::BTN_BOOK, 'title' => 'Book Appointment'],
                 ['id' => self::BTN_SERVICES, 'title' => 'Services & Prices'],
@@ -248,29 +259,35 @@ class SalonBotService
         if ($services->isEmpty()) {
             $this->whatsApp->sendTextMessage(
                 $phone,
-                'Our service menu is being updated right now. Please check back soon! 🙏',
+                implode("\n", [
+                    '✨ *Our service menu is being updated right now.*',
+                    '',
+                    'Please check back soon! 🙏',
+                ]),
             );
 
             return;
         }
 
-        $lines = ['*Services & Prices* ✨', ''];
+        $lines = ['💎 *Services & Prices*', self::DIVIDER, ''];
 
         foreach ($services->groupBy('category') as $category => $items) {
-            $lines[] = "*{$category}*";
+            $lines[] = $this->categoryHeading((string) $category);
 
             foreach ($items as $service) {
-                $lines[] = "• {$service->name} – {$service->price_formatted} • {$service->duration_minutes} min";
+                $lines[] = "• {$service->name} — {$service->price_formatted} • ⏱ {$service->duration_minutes} min";
             }
 
             $lines[] = '';
         }
 
-        $lines[] = 'Reply *BOOK* to schedule your appointment.';
+        $lines[] = self::DIVIDER;
+        $lines[] = '💫 *Expert care, every time.*';
+        $lines[] = 'Reply *BOOK* to reserve your slot.';
 
         $this->whatsApp->sendTextMessage($phone, trim(implode("\n", $lines)));
 
-        $this->whatsApp->sendInteractiveButtons($phone, 'Shall we book your slot?', [
+        $this->whatsApp->sendInteractiveButtons($phone, '✨ Ready when you are — shall we reserve your slot?', [
             ['id' => self::BTN_BOOK, 'title' => 'Book Now'],
         ]);
     }
@@ -281,7 +298,7 @@ class SalonBotService
             $this->updateSession($session, BotStep::Idle);
             $this->whatsApp->sendTextMessage(
                 $phone,
-                'Sorry, no services are available for booking right now. Please try again later.',
+                '😔 Sorry, no services are available for booking right now. Please try again later.',
             );
 
             return;
@@ -289,7 +306,11 @@ class SalonBotService
 
         $this->updateSession($session, BotStep::SelectingService);
 
-        $this->sendServiceList($phone, "Great choice! 💇‍♀️ Please select the service you'd like to book:");
+        $this->sendServiceList($phone, implode("\n", [
+            '💇‍♀️ *Great choice!*',
+            '',
+            'Which service would you like to book today?',
+        ]));
     }
 
     private function sendServiceList(string $phone, string $bodyText): void
@@ -323,9 +344,9 @@ class SalonBotService
             : null;
 
         if ($service === null || ! $service->is_active) {
-            $this->whatsApp->sendTextMessage($phone, 'Please choose a service from the list below.');
+            $this->whatsApp->sendTextMessage($phone, '🙏 *Oops!* Please choose a service from the list below.');
 
-            $this->sendServiceList($phone, 'Which service would you like to book?');
+            $this->sendServiceList($phone, '💇‍♀️ Which service would you like to book?');
 
             return;
         }
@@ -348,7 +369,15 @@ class SalonBotService
             ];
         }
 
-        $this->whatsApp->sendInteractiveButtons($phone, 'When would you like to visit us? 📅', $buttons);
+        $this->whatsApp->sendInteractiveButtons(
+            $phone,
+            implode("\n", [
+                '📅 *Pick your preferred day*',
+                '',
+                'When would you like to visit us?',
+            ]),
+            $buttons,
+        );
     }
 
     private function handleDateSelection(string $phone, WhatsappSession $session, ?string $selectionId): void
@@ -365,7 +394,7 @@ class SalonBotService
         $date = $this->parseDate($this->extractPrefixedId($selectionId, self::DATE_PREFIX));
 
         if ($date === null || $date->lt(today())) {
-            $this->whatsApp->sendTextMessage($phone, 'Please choose one of the available dates below.');
+            $this->whatsApp->sendTextMessage($phone, '📅 Please choose one of the available dates below.');
 
             $this->sendDateOptions($phone);
 
@@ -399,7 +428,7 @@ class SalonBotService
 
             $this->whatsApp->sendTextMessage(
                 $phone,
-                'Sorry, all slots on '.$date->format('D, d M').' are already booked. Please choose another date.',
+                '😔 Sorry, all slots on '.$date->format('D, d M').' are already booked. Please choose another date.',
             );
 
             $this->sendDateOptions($phone);
@@ -419,7 +448,11 @@ class SalonBotService
 
         $this->whatsApp->sendInteractiveList(
             $phone,
-            'Available slots for '.$date->format('D, d M').':',
+            implode("\n", [
+                '🕰️ *Choose your time*',
+                '',
+                'Available slots for '.$date->format('D, d M').':',
+            ]),
             'Select Time',
             [
                 ['title' => 'Available Slots', 'rows' => $rows],
@@ -445,7 +478,7 @@ class SalonBotService
         if ($rawTime === null || ! in_array($rawTime, $slots, true)) {
             $this->whatsApp->sendTextMessage(
                 $phone,
-                'That time slot is no longer available. Please pick another one below.',
+                '⚠️ That time slot is no longer available. Please pick another one below.',
             );
 
             $this->sendTimeOptions($phone, $session, $service, $date, $payload);
@@ -463,7 +496,7 @@ class SalonBotService
             $this->whatsApp->sendTextMessage(
                 $phone,
                 $this->bookingSummaryText($service, $date, $rawTime)
-                    ."\n\nPlease reply with your full name to confirm.",
+                    ."\n\nPlease reply with your full name to confirm. ✍️",
             );
 
             return;
@@ -490,7 +523,7 @@ class SalonBotService
         if (mb_strlen($name) < 2 || mb_strlen($name) > 100 || ! preg_match('/\p{L}/u', $name)) {
             $this->whatsApp->sendTextMessage(
                 $phone,
-                'Please reply with your full name to confirm your booking.',
+                '✍️ Please reply with your full name to confirm your booking.',
             );
 
             return;
@@ -542,7 +575,7 @@ class SalonBotService
 
             $this->whatsApp->sendTextMessage(
                 $phone,
-                'Something went wrong while confirming your booking. Please try again in a moment.',
+                '😔 Something went wrong while confirming your booking. Please try again in a moment.',
             );
 
             return;
@@ -558,7 +591,7 @@ class SalonBotService
 
             $this->whatsApp->sendTextMessage(
                 $phone,
-                'Sorry, that slot was just booked by someone else. Please choose another time.',
+                '⏳ Sorry, that slot was just booked by someone else. Please choose another time.',
             );
 
             $this->sendTimeOptions($phone, $session, $service, $date, $payload);
@@ -568,7 +601,12 @@ class SalonBotService
 
         $this->updateSession($session, BotStep::Idle);
 
-        $this->whatsApp->sendTextMessage($phone, $this->confirmationText($booking));
+        $booking->loadMissing(['customer', 'service']);
+
+        $this->whatsApp->sendInteractiveButtons($phone, $this->confirmationText($booking), [
+            ['id' => self::BTN_BOOK, 'title' => 'Book Another'],
+            ['id' => self::BTN_MY_BOOKINGS, 'title' => 'My Bookings'],
+        ]);
     }
 
     /**
@@ -626,7 +664,14 @@ class SalonBotService
                 ->get();
 
         if ($bookings->isEmpty()) {
-            $this->whatsApp->sendTextMessage($phone, 'You have no upcoming bookings.');
+            $this->whatsApp->sendTextMessage(
+                $phone,
+                implode("\n", [
+                    '🗓️ *You have no upcoming bookings yet.*',
+                    '',
+                    'Your calendar is wide open — shall we reserve a slot for you? ✨',
+                ]),
+            );
 
             $this->whatsApp->sendInteractiveButtons($phone, 'Would you like to book an appointment?', [
                 ['id' => self::BTN_BOOK, 'title' => 'Book Now'],
@@ -635,19 +680,21 @@ class SalonBotService
             return;
         }
 
-        $lines = ['📅 *Your Upcoming Bookings*', ''];
+        $lines = ['🗓️ *Your Upcoming Bookings*', self::DIVIDER];
 
         foreach ($bookings->values() as $index => $booking) {
             $serviceName = $booking->service?->name ?? 'Service';
             $price = $booking->service?->price_formatted ?? '-';
 
-            $lines[] = ($index + 1).". *{$booking->booking_code}* – {$serviceName}";
-            $lines[] = '   📆 '.$booking->booking_date->format('D, d M Y').' • '.Carbon::parse($booking->booking_time)->format('g:i A');
-            $lines[] = "   Status: {$booking->status->label()} • Price: {$price}";
             $lines[] = '';
+            $lines[] = ($index + 1).'. *'.$booking->booking_code.'* — '.$serviceName;
+            $lines[] = '   📆 '.$booking->booking_date->format('D, d M Y').' • '.Carbon::parse($booking->booking_time)->format('g:i A');
+            $lines[] = '   💰 '.$price.' • '.$this->statusBadge($booking->status);
         }
 
-        $lines[] = 'Reply *MENU* to book a new appointment.';
+        $lines[] = '';
+        $lines[] = self::DIVIDER;
+        $lines[] = '💬 Reply *MENU* anytime to manage your bookings.';
 
         $this->whatsApp->sendTextMessage($phone, trim(implode("\n", $lines)));
     }
@@ -668,34 +715,93 @@ class SalonBotService
 
     private function confirmationText(Booking $booking): string
     {
-        $booking->loadMissing('service');
+        $booking->loadMissing(['service', 'customer']);
         $service = $booking->service;
+        $customerName = $booking->customer?->name;
 
         return implode("\n", [
-            '✅ *Booking Confirmed!*',
+            '✅ *Booking Confirmed*',
             '',
-            '*Booking ID:* '.$booking->booking_code,
-            '*Service:* '.($service?->name ?? 'N/A'),
-            '*Date:* '.$booking->booking_date->format('D, d M Y'),
-            '*Time:* '.Carbon::parse($booking->booking_time)->format('g:i A'),
-            '*Price:* '.($service?->price_formatted ?? 'N/A'),
+            filled($customerName)
+                ? "Thank you, {$customerName}! Your appointment is locked in. 💫"
+                : 'Your appointment is locked in. 💫',
+            '',
+            self::DIVIDER,
+            '🎟️ *Booking ID:* '.$booking->booking_code,
+            '💆 *Service:* '.($service?->name ?? 'N/A'),
+            '📅 *Date:* '.$booking->booking_date->format('D, d M Y'),
+            '🕰️ *Time:* '.Carbon::parse($booking->booking_time)->format('g:i A'),
+            '💰 *Amount:* '.($service?->price_formatted ?? 'N/A'),
+            self::DIVIDER,
             '',
             '📍 *Studio Address:*',
             (string) config('whatsapp.studio_address'),
             '',
-            'Thank you for choosing us! Reply *MENU* anytime to manage your booking.',
+            '🕘 *Timings:* '.$this->openingHoursText(),
+            '',
+            "We can't wait to pamper you! 🌸",
         ]);
     }
 
     private function bookingSummaryText(Service $service, Carbon $date, string $time): string
     {
         return implode("\n", [
-            'Almost done! ✨',
-            "Service: {$service->name}",
-            'Date: '.$date->format('D, d M Y'),
-            'Time: '.Carbon::createFromFormat('H:i', $time)->format('g:i A'),
-            "Price: {$service->price_formatted}",
+            '✨ *Almost done!*',
+            '',
+            '📋 *Booking Summary*',
+            self::DIVIDER,
+            '💆 *Service:* '.$service->name,
+            '📅 *Date:* '.$date->format('D, d M Y'),
+            '🕰️ *Time:* '.Carbon::createFromFormat('H:i', $time)->format('g:i A'),
+            '💰 *Price:* '.$service->price_formatted,
+            self::DIVIDER,
         ]);
+    }
+
+    private function categoryHeading(string $category): string
+    {
+        $name = trim($category) !== '' ? $category : 'Services';
+
+        $emoji = match (mb_strtolower($name)) {
+            'hair' => '💇‍♀️',
+            'skin', 'facial' => '✨',
+            'spa' => '🌿',
+            'makeup' => '💄',
+            'nails', 'nail' => '💅',
+            'waxing' => '🌺',
+            'threading' => '🧵',
+            'massage' => '💆‍♀️',
+            'bridal' => '👰',
+            'men', 'grooming' => '💈',
+            default => '✦',
+        };
+
+        return $emoji.' *'.$name.'*';
+    }
+
+    private function statusBadge(BookingStatus $status): string
+    {
+        return match ($status) {
+            BookingStatus::Confirmed => '✅ '.$status->label(),
+            BookingStatus::Pending => '⏳ '.$status->label(),
+            BookingStatus::Cancelled => '❌ '.$status->label(),
+            BookingStatus::Completed => '🏁 '.$status->label(),
+        };
+    }
+
+    private function studioName(): string
+    {
+        $studioName = trim((string) config('whatsapp.studio_name'));
+
+        return $studioName !== '' ? $studioName : 'Amarpali Beauty Studio';
+    }
+
+    private function openingHoursText(): string
+    {
+        $openTime = Carbon::createFromFormat('H:i', (string) config('whatsapp.open_time', '10:00'));
+        $closeTime = Carbon::createFromFormat('H:i', (string) config('whatsapp.close_time', '19:00'));
+
+        return $openTime->format('g:i A').' – '.$closeTime->format('g:i A');
     }
 
     /**
