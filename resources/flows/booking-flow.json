@@ -1,0 +1,106 @@
+{
+  "version": "7.3",
+  "screens": [
+    {
+      "id": "BOOKING",
+      "title": "Book Appointment",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "svc_1",
+              "title": "✨ Gold Facial",
+              "description": "₹1,200 • 🕒 60 min"
+            },
+            {
+              "id": "svc_2",
+              "title": "💇‍♀️ Haircut & Styling",
+              "description": "₹350 • 🕒 45 min"
+            }
+          ]
+        },
+        "min_date": {
+          "type": "string",
+          "__example__": "2026-12-20"
+        },
+        "max_date": {
+          "type": "string",
+          "__example__": "2026-12-22"
+        },
+        "unavailable_dates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "__example__": [
+            "2026-12-21"
+          ]
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "booking_form",
+            "children": [
+              {
+                "type": "TextHeading",
+                "text": "Book your visit"
+              },
+              {
+                "type": "TextBody",
+                "text": "Pick your service and preferred date — we'll show you the open time slots next."
+              },
+              {
+                "type": "Dropdown",
+                "name": "service_id",
+                "label": "Select Service",
+                "required": true,
+                "data-source": "${data.services}"
+              },
+              {
+                "type": "CalendarPicker",
+                "name": "booking_date",
+                "label": "Select Date",
+                "required": true,
+                "mode": "single",
+                "min-date": "${data.min_date}",
+                "max-date": "${data.max_date}",
+                "unavailable-dates": "${data.unavailable_dates}"
+              },
+              {
+                "type": "Footer",
+                "label": "See Time Slots",
+                "on-click-action": {
+                  "name": "complete",
+                  "payload": {
+                    "service_id": "${form.service_id}",
+                    "booking_date": "${form.booking_date}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

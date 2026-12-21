@@ -25,6 +25,8 @@ class WhatsAppService
 
     private const SECTION_TITLE_LIMIT = 24;
 
+    private const FLOW_CTA_LIMIT = 20;
+
     private const HEADER_TEXT_LIMIT = 60;
 
     private const FOOTER_TEXT_LIMIT = 60;
@@ -148,6 +150,62 @@ class WhatsAppService
             'action' => [
                 'button' => Str::limit($buttonLabel, self::LIST_BUTTON_LABEL_LIMIT, ''),
                 'sections' => $formattedSections,
+            ],
+        ], fn (mixed $value): bool => $value !== null);
+
+        return $this->send($to, [
+            'type' => 'interactive',
+            'interactive' => $interactive,
+        ]);
+    }
+
+    /**
+     * Send an interactive WhatsApp Flow message that opens the booking Flow.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>|null
+     */
+    public function sendBookingFlow(string $to, string $bodyText, string $flowToken, array $data = []): ?array
+    {
+        $flowId = trim((string) config('whatsapp.flow_id'));
+
+        if ($flowId === '') {
+            throw new InvalidArgumentException('A WhatsApp Flow ID must be configured to send a booking Flow.');
+        }
+
+        if (trim($flowToken) === '') {
+            throw new InvalidArgumentException('A Flow token is required to send a booking Flow.');
+        }
+
+        $cta = trim((string) config('whatsapp.flow_cta'));
+        $cta = $cta !== '' ? $cta : 'Book Appointment';
+
+        $screen = trim((string) config('whatsapp.flow_screen'));
+        $screen = $screen !== '' ? $screen : 'BOOKING';
+
+        $mode = trim((string) config('whatsapp.flow_mode'));
+
+        $parameters = array_filter([
+            'flow_message_version' => '3',
+            'flow_token' => $flowToken,
+            'flow_id' => $flowId,
+            'flow_cta' => Str::limit($cta, self::FLOW_CTA_LIMIT, ''),
+            'flow_action' => 'navigate',
+            'flow_action_payload' => array_filter([
+                'screen' => $screen,
+                'data' => $data !== [] ? $data : null,
+            ], fn (mixed $value): bool => $value !== null),
+            'mode' => $mode !== '' ? $mode : null,
+        ], fn (mixed $value): bool => $value !== null && $value !== '');
+
+        $interactive = array_filter([
+            'type' => 'flow',
+            'header' => $this->textHeader(),
+            'body' => ['text' => $bodyText],
+            'footer' => $this->footer(),
+            'action' => [
+                'name' => 'flow',
+                'parameters' => $parameters,
             ],
         ], fn (mixed $value): bool => $value !== null);
 

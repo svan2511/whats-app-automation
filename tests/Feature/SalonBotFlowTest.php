@@ -30,6 +30,11 @@ class SalonBotFlowTest extends TestCase
             'whatsapp.api_version' => 'v21.0',
             'whatsapp.phone_number_id' => '1234567890',
             'whatsapp.access_token' => 'test-access-token',
+            'whatsapp.flow_id' => null,
+            'whatsapp.flow_screen' => 'BOOKING',
+            'whatsapp.flow_cta' => 'Book Appointment',
+            'whatsapp.flow_mode' => 'published',
+            'whatsapp.booking_days_ahead' => 2,
         ]);
 
         Http::fake([
@@ -59,7 +64,7 @@ class SalonBotFlowTest extends TestCase
 
         $buttons = array_column($message['interactive']['action']['buttons'], 'reply');
         $this->assertSame(['btn_book', 'btn_services', 'btn_my_bookings'], array_column($buttons, 'id'));
-        $this->assertSame(['Book Appointment', 'Services & Prices', 'My Bookings'], array_column($buttons, 'title'));
+        $this->assertSame(['📅 Book Appointment', '💎 Service Menu', '📋 My Bookings'], array_column($buttons, 'title'));
 
         $session = $this->botSession(self::PHONE);
         $this->assertSame(BotStep::Idle, $session->current_step);
@@ -82,9 +87,9 @@ class SalonBotFlowTest extends TestCase
         $pricesText = $messages[0]['text']['body'];
 
         $this->assertStringContainsString('*Services & Prices*', $pricesText);
-        $this->assertStringContainsString("💇‍♀️ *Hair*\n• Haircut & Styling — ₹350 • ⏱ 45 min", $pricesText);
-        $this->assertStringContainsString("✨ *Skin*\n• Gold Facial — ₹1,200 • ⏱ 60 min", $pricesText);
-        $this->assertStringContainsString("🌿 *Spa*\n• Manicure & Pedicure — ₹700 • ⏱ 60 min", $pricesText);
+        $this->assertStringContainsString("💇‍♀️ *Hair*\n• Haircut & Styling — ₹350 • 🕒 45 min", $pricesText);
+        $this->assertStringContainsString("✨ *Skin*\n• Gold Facial — ₹1,200 • 🕒 60 min", $pricesText);
+        $this->assertStringContainsString("🌿 *Spa*\n• Manicure & Pedicure — ₹700 • 🕒 60 min", $pricesText);
         $this->assertStringNotContainsString('Bridal Makeup Trial', $pricesText);
         $this->assertStringContainsString('Reply *BOOK*', $pricesText);
 
@@ -92,7 +97,7 @@ class SalonBotFlowTest extends TestCase
         $this->assertSame('interactive', $followUp['type']);
         $this->assertSame('button', $followUp['interactive']['type']);
         $buttons = array_column($followUp['interactive']['action']['buttons'], 'reply');
-        $this->assertSame([['id' => 'btn_book', 'title' => 'Book Now']], $buttons);
+        $this->assertSame([['id' => 'btn_book', 'title' => '📅 Book Now']], $buttons);
 
         $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
     }
@@ -108,17 +113,17 @@ class SalonBotFlowTest extends TestCase
         $message = $this->lastSentMessage();
         $this->assertSame('interactive', $message['type']);
         $this->assertSame('list', $message['interactive']['type']);
-        $this->assertSame('Select Service', $message['interactive']['action']['button']);
+        $this->assertSame('✨ Select Service', $message['interactive']['action']['button']);
 
         $sections = $message['interactive']['action']['sections'];
         $this->assertCount(2, $sections);
-        $this->assertSame('Hair', $sections[0]['title']);
+        $this->assertSame('💇‍♀️ Hair', $sections[0]['title']);
         $this->assertSame([
             'id' => 'svc_'.$haircut->id,
             'title' => 'Haircut & Styling',
-            'description' => '₹350 • 45 min',
+            'description' => '₹350 • 🕒 45 min',
         ], $sections[0]['rows'][0]);
-        $this->assertSame('Skin', $sections[1]['title']);
+        $this->assertSame('✨ Skin', $sections[1]['title']);
         $this->assertSame('svc_'.$facial->id, $sections[1]['rows'][0]['id']);
 
         $session = $this->botSession(self::PHONE);
@@ -141,15 +146,15 @@ class SalonBotFlowTest extends TestCase
 
         $this->assertSame([
             'id' => 'date_2026-12-20',
-            'title' => 'Today (20 Dec)',
+            'title' => '🌞 Today, 20 Dec',
         ], $buttons[0]);
         $this->assertSame([
             'id' => 'date_2026-12-21',
-            'title' => 'Tomorrow (21 Dec)',
+            'title' => '⛅ Tomorrow, 21 Dec',
         ], $buttons[1]);
         $this->assertSame([
             'id' => 'date_2026-12-22',
-            'title' => 'Day After (22 Dec)',
+            'title' => '⏩ Day After, 22 Dec',
         ], $buttons[2]);
 
         $session = $this->botSession(self::PHONE);
@@ -191,9 +196,9 @@ class SalonBotFlowTest extends TestCase
             'time_19:00',
         ], $rowIds);
 
-        $this->assertSame('10:00 AM', $rows[0]['title']);
+        $this->assertSame('🕙 10:00 AM', $rows[0]['title']);
         $this->assertSame('Gold Facial • 60 min', $rows[0]['description']);
-        $this->assertSame('7:00 PM', $rows[array_key_last($rows)]['title']);
+        $this->assertSame('🕖 7:00 PM', $rows[array_key_last($rows)]['title']);
 
         $session = $this->botSession(self::PHONE);
         $this->assertSame(BotStep::SelectingTime, $session->current_step);
@@ -526,6 +531,360 @@ class SalonBotFlowTest extends TestCase
         $this->assertSame($customer->id, $booking->customer_id);
 
         $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_past_time_slots_are_hidden_for_today(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-20 13:30:00'));
+
+        $service = Service::factory()->create(['name' => 'Hair Spa', 'duration_minutes' => 60, 'price' => 800]);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+        $this->bot()->handleMessage(self::PHONE, null, 'date_2026-12-20');
+
+        $message = $this->lastSentMessage();
+        $rows = $message['interactive']['action']['sections'][0]['rows'];
+
+        $this->assertSame([
+            'time_14:00',
+            'time_15:00',
+            'time_16:00',
+            'time_17:00',
+            'time_18:00',
+            'time_19:00',
+        ], array_column($rows, 'id'));
+        $this->assertSame('🕑 2:00 PM', $rows[0]['title']);
+        $this->assertSame('Hair Spa • 60 min', $rows[0]['description']);
+
+        $this->assertSame(['14:00', '15:00', '16:00', '17:00', '18:00', '19:00'], $this->bot()->availableTimeSlots(Carbon::today()));
+        $this->assertSame([], $this->bot()->availableTimeSlots(Carbon::yesterday()));
+    }
+
+    public function test_date_buttons_hide_today_when_no_slots_remain(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-20 19:30:00'));
+
+        $service = Service::factory()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+
+        $message = $this->lastSentMessage();
+        $buttons = array_column($message['interactive']['action']['buttons'], 'reply');
+
+        $this->assertSame([
+            ['id' => 'date_2026-12-21', 'title' => '⛅ Tomorrow, 21 Dec'],
+            ['id' => 'date_2026-12-22', 'title' => '⏩ Day After, 22 Dec'],
+        ], $buttons);
+        $this->assertSame(BotStep::SelectingDate, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_date_selection_beyond_booking_window_is_rejected(): void
+    {
+        $service = Service::factory()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleMessage(self::PHONE, null, 'date_2026-12-23');
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString('Please choose one of the available dates below.', $messages[0]['text']['body']);
+        $this->assertSame('button', $messages[1]['interactive']['type']);
+        $this->assertSame(BotStep::SelectingDate, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_book_button_sends_whatsapp_flow_with_services_and_calendar_bounds_when_configured(): void
+    {
+        $this->configureFlow();
+
+        $haircut = Service::factory()->create([
+            'name' => 'Haircut & Styling',
+            'category' => 'Hair',
+            'duration_minutes' => 45,
+            'price' => 350,
+        ]);
+        $facial = Service::factory()->create([
+            'name' => 'Gold Facial',
+            'category' => 'Skin',
+            'duration_minutes' => 60,
+            'price' => 1200,
+        ]);
+        Service::factory()->inactive()->create(['name' => 'Hidden Service', 'category' => 'Hair']);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('interactive', $message['type']);
+        $this->assertSame('flow', $message['interactive']['type']);
+        $this->assertSame(['type' => 'text', 'text' => 'Amarpali Beauty Studio'], $message['interactive']['header']);
+        $this->assertSame('flow', $message['interactive']['action']['name']);
+        $this->assertArrayHasKey('footer', $message['interactive']);
+
+        $parameters = $message['interactive']['action']['parameters'];
+        $this->assertSame('3', $parameters['flow_message_version']);
+        $this->assertSame('flow_123456', $parameters['flow_id']);
+        $this->assertSame('Book Appointment', $parameters['flow_cta']);
+        $this->assertSame('navigate', $parameters['flow_action']);
+        $this->assertSame('published', $parameters['mode']);
+        $this->assertSame('BOOKING', $parameters['flow_action_payload']['screen']);
+        $this->assertNotEmpty($parameters['flow_token']);
+
+        $data = $parameters['flow_action_payload']['data'];
+        $this->assertSame([
+            ['id' => 'svc_'.$haircut->id, 'title' => '💇‍♀️ Haircut & Styling', 'description' => '₹350 • 🕒 45 min'],
+            ['id' => 'svc_'.$facial->id, 'title' => '✨ Gold Facial', 'description' => '₹1,200 • 🕒 60 min'],
+        ], $data['services']);
+        $this->assertSame('2026-12-20', $data['min_date']);
+        $this->assertSame('2026-12-22', $data['max_date']);
+        $this->assertSame([], $data['unavailable_dates']);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingService, $session->current_step);
+        $this->assertSame($parameters['flow_token'], $session->payload['flow_token']);
+    }
+
+    public function test_flow_calendar_starts_from_tomorrow_after_closing_time(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-20 19:30:00'));
+        $this->configureFlow();
+        Service::factory()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+
+        $data = $this->lastSentMessage()['interactive']['action']['parameters']['flow_action_payload']['data'];
+        $this->assertSame('2026-12-21', $data['min_date']);
+        $this->assertSame('2026-12-22', $data['max_date']);
+        $this->assertSame([], $data['unavailable_dates']);
+    }
+
+    public function test_flow_completion_shows_time_slots_and_moves_to_time_step(): void
+    {
+        $this->configureFlow();
+        $service = Service::factory()->create(['name' => 'Gold Facial', 'duration_minutes' => 60, 'price' => 1200]);
+        $tomorrow = today()->addDay();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $flowToken = $this->botSession(self::PHONE)->payload['flow_token'];
+
+        $this->bot()->handleIncomingMessage($this->flowReplyMessage([
+            'flow_token' => $flowToken,
+            'service_id' => 'svc_'.$service->id,
+            'booking_date' => $tomorrow->toDateString(),
+        ]));
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('list', $message['interactive']['type']);
+        $this->assertStringContainsString('Available slots for '.$tomorrow->format('D, d M'), $message['interactive']['body']['text']);
+
+        $rows = $message['interactive']['action']['sections'][0]['rows'];
+        $this->assertSame('time_10:00', $rows[0]['id']);
+        $this->assertSame('🕙 10:00 AM', $rows[0]['title']);
+        $this->assertSame('Gold Facial • 60 min', $rows[0]['description']);
+        $this->assertCount(10, $rows);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingTime, $session->current_step);
+        $this->assertSame([
+            'service_id' => $service->id,
+            'date' => $tomorrow->toDateString(),
+        ], $session->payload);
+    }
+
+    public function test_flow_completion_for_today_hides_past_time_slots(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-20 15:15:00'));
+        $this->configureFlow();
+        $service = Service::factory()->create(['name' => 'Gold Facial']);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $flowToken = $this->botSession(self::PHONE)->payload['flow_token'];
+
+        $this->bot()->handleIncomingMessage($this->flowReplyMessage([
+            'flow_token' => $flowToken,
+            'service_id' => 'svc_'.$service->id,
+            'booking_date' => '2026-12-20',
+        ]));
+
+        $message = $this->lastSentMessage();
+        $rows = $message['interactive']['action']['sections'][0]['rows'];
+        $this->assertSame(['time_16:00', 'time_17:00', 'time_18:00', 'time_19:00'], array_column($rows, 'id'));
+    }
+
+    public function test_flow_response_for_fully_booked_date_reopens_flow_with_unavailable_date(): void
+    {
+        $this->configureFlow();
+        $service = Service::factory()->create();
+        $tomorrow = today()->addDay();
+
+        foreach ($this->bot()->availableTimeSlots($tomorrow) as $slot) {
+            Booking::factory()->for($service)->confirmed()->create([
+                'booking_date' => $tomorrow->toDateString(),
+                'booking_time' => $slot.':00',
+            ]);
+        }
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $firstToken = $this->botSession(self::PHONE)->payload['flow_token'];
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleIncomingMessage($this->flowReplyMessage([
+            'flow_token' => $firstToken,
+            'service_id' => 'svc_'.$service->id,
+            'booking_date' => $tomorrow->toDateString(),
+        ]));
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertSame('text', $messages[0]['type']);
+        $this->assertStringContainsString('no slots are available on '.$tomorrow->format('D, d M'), $messages[0]['text']['body']);
+
+        $flow = $messages[1];
+        $this->assertSame('flow', $flow['interactive']['type']);
+
+        $parameters = $flow['interactive']['action']['parameters'];
+        $data = $parameters['flow_action_payload']['data'];
+        $this->assertSame('2026-12-20', $data['min_date']);
+        $this->assertSame('2026-12-22', $data['max_date']);
+        $this->assertSame([$tomorrow->toDateString()], $data['unavailable_dates']);
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingService, $session->current_step);
+        $this->assertNotSame($firstToken, $session->payload['flow_token']);
+        $this->assertSame($parameters['flow_token'], $session->payload['flow_token']);
+    }
+
+    public function test_flow_response_with_invalid_date_reopens_flow(): void
+    {
+        $this->configureFlow();
+        $service = Service::factory()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $flowToken = $this->botSession(self::PHONE)->payload['flow_token'];
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleIncomingMessage($this->flowReplyMessage([
+            'flow_token' => $flowToken,
+            'service_id' => 'svc_'.$service->id,
+            'booking_date' => '2026-12-19',
+        ]));
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(2, $messages);
+        $this->assertStringContainsString('That selection is not valid.', $messages[0]['text']['body']);
+        $this->assertSame('flow', $messages[1]['interactive']['type']);
+        $this->assertSame(BotStep::SelectingService, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_flow_response_with_expired_token_asks_to_restart(): void
+    {
+        $this->configureFlow();
+        $service = Service::factory()->create();
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $sentBefore = count($this->sentMessages());
+
+        $this->bot()->handleIncomingMessage($this->flowReplyMessage([
+            'flow_token' => 'stale-token',
+            'service_id' => 'svc_'.$service->id,
+            'booking_date' => today()->addDay()->toDateString(),
+        ]));
+
+        $messages = array_slice($this->sentMessages(), $sentBefore);
+        $this->assertCount(1, $messages);
+        $this->assertSame('text', $messages[0]['type']);
+        $this->assertStringContainsString('expired', $messages[0]['text']['body']);
+        $this->assertSame(BotStep::SelectingService, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_flow_booking_reports_when_every_date_is_fully_booked(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-20 19:30:00'));
+        $this->configureFlow();
+        $service = Service::factory()->create();
+
+        foreach ([1, 2] as $offset) {
+            $date = today()->addDays($offset);
+
+            foreach ($this->bot()->availableTimeSlots($date) as $slot) {
+                Booking::factory()->for($service)->confirmed()->create([
+                    'booking_date' => $date->toDateString(),
+                    'booking_time' => $slot.':00',
+                ]);
+            }
+        }
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('text', $message['type']);
+        $this->assertStringContainsString('All slots are booked for the next few days.', $message['text']['body']);
+        $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
+    }
+
+    public function test_flow_booking_completes_through_webhook_endpoint(): void
+    {
+        $this->configureFlow();
+        $service = Service::factory()->create(['name' => 'Gold Facial', 'price' => 1200]);
+        $tomorrow = today()->addDay()->toDateString();
+
+        $this->postWebhookMessage($this->textMessage('Hi'));
+        $this->postWebhookMessage($this->interactiveMessage('button_reply', 'btn_book', 'Book Appointment'));
+
+        $flowToken = $this->botSession(self::PHONE)->payload['flow_token'];
+
+        $this->postWebhookMessage($this->flowReplyMessage([
+            'flow_token' => $flowToken,
+            'service_id' => 'svc_'.$service->id,
+            'booking_date' => $tomorrow,
+        ]));
+        $this->postWebhookMessage($this->interactiveMessage('list_reply', 'time_10:00', '10:00 AM'));
+        $this->postWebhookMessage($this->textMessage('Neha Verma'));
+
+        $booking = Booking::query()->firstWhere('booking_code', 'ABS-1001');
+        $this->assertNotNull($booking);
+        $this->assertSame(BookingStatus::Confirmed, $booking->status);
+        $this->assertSame($tomorrow, $booking->booking_date->toDateString());
+        $this->assertSame('10:00:00', $booking->booking_time);
+        $this->assertSame('Neha Verma', $booking->customer?->name);
+        $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
+    }
+
+    private function configureFlow(): void
+    {
+        config([
+            'whatsapp.flow_id' => 'flow_123456',
+            'whatsapp.flow_screen' => 'BOOKING',
+            'whatsapp.flow_cta' => 'Book Appointment',
+            'whatsapp.flow_mode' => 'published',
+            'whatsapp.booking_days_ahead' => 2,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $response
+     * @return array<string, mixed>
+     */
+    private function flowReplyMessage(array $response): array
+    {
+        return [
+            'from' => self::PHONE,
+            'id' => 'wamid.in.'.uniqid(),
+            'timestamp' => (string) now()->timestamp,
+            'type' => 'interactive',
+            'interactive' => [
+                'type' => 'nfm_reply',
+                'nfm_reply' => [
+                    'name' => 'flow',
+                    'body' => 'Sent',
+                    'response_json' => json_encode($response),
+                ],
+            ],
+        ];
     }
 
     private function bot(): SalonBotService

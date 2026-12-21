@@ -256,4 +256,97 @@ class WhatsAppServiceTest extends TestCase
                 && ($interactive['footer'] ?? null) === ['text' => 'Amarpali Beauty Studio • Raipur'];
         });
     }
+
+    public function test_flow_message_posts_expected_payload_with_text_header_and_footer(): void
+    {
+        config([
+            'whatsapp.studio_name' => 'Amarpali Beauty Studio',
+            'whatsapp.header_image_url' => 'https://cdn.example.com/amarpali-banner.png',
+            'whatsapp.message_footer' => 'Amarpali Beauty Studio • Raipur',
+            'whatsapp.flow_id' => 'flow_123456',
+            'whatsapp.flow_screen' => 'BOOKING',
+            'whatsapp.flow_cta' => 'Book Appointment',
+            'whatsapp.flow_mode' => 'published',
+        ]);
+
+        $response = app(WhatsAppService::class)->sendBookingFlow(
+            '919876543210',
+            'Choose your service and date.',
+            'flow-token-1',
+            [
+                'min_date' => '2026-12-20',
+                'max_date' => '2026-12-22',
+                'unavailable_dates' => ['2026-12-21'],
+                'services' => [
+                    ['id' => 'svc_1', 'title' => 'Gold Facial', 'description' => '₹1,200 • 🕒 60 min'],
+                ],
+            ],
+        );
+
+        $this->assertSame('wamid.outgoing', $response['messages'][0]['id'] ?? null);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $data = $request->data();
+            $interactive = $data['interactive'] ?? [];
+            $parameters = $interactive['action']['parameters'] ?? [];
+
+            return $request->url() === 'https://graph.facebook.com/v21.0/1234567890/messages'
+                && $request->hasHeader('Authorization', 'Bearer test-access-token')
+                && ($data['type'] ?? null) === 'interactive'
+                && ($interactive['type'] ?? null) === 'flow'
+                && ($interactive['header'] ?? null) === ['type' => 'text', 'text' => 'Amarpali Beauty Studio']
+                && ($interactive['body'] ?? null) === ['text' => 'Choose your service and date.']
+                && ($interactive['footer'] ?? null) === ['text' => 'Amarpali Beauty Studio • Raipur']
+                && ($interactive['action']['name'] ?? null) === 'flow'
+                && ($parameters['flow_message_version'] ?? null) === '3'
+                && ($parameters['flow_token'] ?? null) === 'flow-token-1'
+                && ($parameters['flow_id'] ?? null) === 'flow_123456'
+                && ($parameters['flow_cta'] ?? null) === 'Book Appointment'
+                && ($parameters['flow_action'] ?? null) === 'navigate'
+                && ($parameters['mode'] ?? null) === 'published'
+                && ($parameters['flow_action_payload'] ?? null) === [
+                    'screen' => 'BOOKING',
+                    'data' => [
+                        'min_date' => '2026-12-20',
+                        'max_date' => '2026-12-22',
+                        'unavailable_dates' => ['2026-12-21'],
+                        'services' => [
+                            ['id' => 'svc_1', 'title' => 'Gold Facial', 'description' => '₹1,200 • 🕒 60 min'],
+                        ],
+                    ],
+                ];
+        });
+    }
+
+    public function test_flow_message_applies_defaults_and_truncates_cta(): void
+    {
+        config([
+            'whatsapp.studio_name' => 'Amarpali Beauty Studio',
+            'whatsapp.flow_id' => 'flow_123456',
+            'whatsapp.flow_screen' => null,
+            'whatsapp.flow_cta' => 'This CTA label is definitely way too long',
+            'whatsapp.flow_mode' => null,
+        ]);
+
+        app(WhatsAppService::class)->sendBookingFlow('919876543210', 'Open the flow.', 'flow-token-2');
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $parameters = $request->data()['interactive']['action']['parameters'] ?? [];
+            $cta = $parameters['flow_cta'] ?? '';
+
+            return mb_strwidth($cta) <= 20
+                && str_starts_with($cta, 'This CTA label')
+                && ($parameters['flow_action_payload'] ?? null) === ['screen' => 'BOOKING']
+                && ! array_key_exists('mode', $parameters);
+        });
+    }
+
+    public function test_flow_message_requires_configured_flow_id(): void
+    {
+        config(['whatsapp.flow_id' => null]);
+
+        $this->expectException(InvalidArgumentException::class);
+
+        app(WhatsAppService::class)->sendBookingFlow('919876543210', 'Open the flow.', 'flow-token-3');
+    }
 }

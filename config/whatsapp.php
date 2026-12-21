@@ -69,4 +69,26 @@ return [
 
     'booking_code_start' => 1001,
 
+    /*
+    |--------------------------------------------------------------------------
+    | Booking Window & WhatsApp Flow
+    |--------------------------------------------------------------------------
+    |
+    | Customers can book today and the next "booking_days_ahead" days. When a
+    | Flow ID is configured, booking starts with a WhatsApp Flow that renders
+    | a native service dropdown and calendar picker. Without a Flow ID the
+    | bot falls back to list messages and quick-reply date buttons.
+    |
+    */
+
+    'booking_days_ahead' => 2,
+
+    'flow_id' => env('WHATSAPP_FLOW_ID'),
+
+    'flow_screen' => env('WHATSAPP_FLOW_SCREEN', 'BOOKING'),
+
+    'flow_cta' => env('WHATSAPP_FLOW_CTA', 'Book Appointment'),
+
+    'flow_mode' => env('WHATSAPP_FLOW_MODE', 'published'),
+
 ];
