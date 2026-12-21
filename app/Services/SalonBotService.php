@@ -322,6 +322,11 @@ class SalonBotService
             return;
         }
 
+        $this->startServiceListBooking($phone, $session);
+    }
+
+    private function startServiceListBooking(string $phone, WhatsappSession $session): void
+    {
         $this->updateSession($session, BotStep::SelectingService);
 
         $this->sendServiceList($phone, implode("\n", [
@@ -346,7 +351,7 @@ class SalonBotService
 
         $this->updateSession($session, BotStep::SelectingService, ['flow_token' => $flowToken]);
 
-        $this->whatsApp->sendBookingFlow(
+        $response = $this->whatsApp->sendBookingFlow(
             $phone,
             implode("\n", [
                 '✨ *Let\'s get you booked!*',
@@ -356,6 +361,12 @@ class SalonBotService
             $flowToken,
             $this->flowScreenData($bookableDates),
         );
+
+        if ($response !== null) {
+            return;
+        }
+
+        $this->startServiceListBooking($phone, $session);
     }
 
     /**
@@ -817,6 +828,90 @@ class SalonBotService
         $this->whatsApp->sendInteractiveButtons($phone, $this->confirmationText($booking), [
             ['id' => self::BTN_BOOK, 'title' => '📅 Book Another'],
             ['id' => self::BTN_MY_BOOKINGS, 'title' => '📋 My Bookings'],
+        ]);
+
+        $this->notifyAdminOfBooking($booking);
+    }
+
+    private function notifyAdminOfBooking(Booking $booking): void
+    {
+        $adminPhones = $this->adminPhones();
+
+        if ($adminPhones === []) {
+            return;
+        }
+
+        $message = $this->adminBookingAlertText($booking);
+
+        foreach ($adminPhones as $adminPhone) {
+            $this->whatsApp->sendTextMessage($adminPhone, $message);
+        }
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function adminPhones(): array
+    {
+        $configured = (string) config('whatsapp.admin_phone');
+
+        if (trim($configured) === '') {
+            return [];
+        }
+
+        $phones = [];
+
+        foreach (explode(',', $configured) as $phone) {
+            $normalized = $this->normalizePhone($phone);
+
+            if ($normalized !== '' && ! in_array($normalized, $phones, true)) {
+                $phones[] = $normalized;
+            }
+        }
+
+        return $phones;
+    }
+
+    private function adminBookingAlertText(Booking $booking): string
+    {
+        $customer = $booking->customer;
+        $service = $booking->service;
+        $today = today();
+
+        $todaysAppointments = Booking::query()
+            ->whereDate('booking_date', $today->toDateString())
+            ->where('status', '!=', BookingStatus::Cancelled->value)
+            ->count();
+
+        $bookedToday = Booking::query()
+            ->whereDate('created_at', $today->toDateString())
+            ->where('status', '!=', BookingStatus::Cancelled->value)
+            ->count();
+
+        $lines = [
+            '🔔 *New Booking Alert*',
+            '',
+            '👤 *Customer:* '.($customer?->name ?? 'Guest'),
+            '📞 *Phone:* '.($customer?->phone ?? '-'),
+            '💆 *Service:* '.($service?->name ?? 'Service'),
+            '📅 *Date:* '.($booking->booking_date?->format('D, d M Y') ?? '-'),
+            '🕰️ *Time:* '.($booking->booking_time_formatted ?? '-'),
+            '🎟️ *Booking ID:* '.$booking->booking_code,
+        ];
+
+        if ($service !== null) {
+            $lines[] = '💰 *Amount:* '.$service->price_formatted;
+        }
+
+        return implode("\n", [
+            ...$lines,
+            '',
+            self::DIVIDER,
+            "📊 *Today's Appointments:* ".$todaysAppointments,
+            '🗓️ *Booked Today:* '.$bookedToday,
+            self::DIVIDER,
+            '',
+            '✅ Customer has been notified on WhatsApp.',
         ]);
     }
 

@@ -91,4 +91,17 @@ return [
 
     'flow_mode' => env('WHATSAPP_FLOW_MODE', 'published'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Admin Booking Alerts
+    |--------------------------------------------------------------------------
+    |
+    | Owner/admin phone numbers that receive a WhatsApp alert for every new
+    | booking, including the current day's appointment and booking counts.
+    | Multiple numbers can be separated by commas.
+    |
+    */
+
+    'admin_phone' => env('WHATSAPP_ADMIN_PHONE'),
+
 ];

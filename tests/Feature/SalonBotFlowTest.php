@@ -20,6 +20,8 @@ class SalonBotFlowTest extends TestCase
 
     private const PHONE = '919876543210';
 
+    private bool $failWhatsAppRequests = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -37,12 +39,18 @@ class SalonBotFlowTest extends TestCase
             'whatsapp.booking_days_ahead' => 2,
         ]);
 
-        Http::fake([
-            'graph.facebook.com/*' => Http::response([
+        Http::fake(function () {
+            if ($this->failWhatsAppRequests) {
+                return Http::response([
+                    'error' => ['message' => 'Blocked by Integrity', 'code' => 139000],
+                ], 400);
+            }
+
+            return Http::response([
                 'messaging_product' => 'whatsapp',
                 'messages' => [['id' => 'wamid.outgoing']],
-            ], 200),
-        ]);
+            ], 200);
+        });
     }
 
     protected function tearDown(): void
@@ -270,6 +278,92 @@ class SalonBotFlowTest extends TestCase
         $session->refresh();
         $this->assertSame(BotStep::Idle, $session->current_step);
         $this->assertSame([], $session->payload);
+    }
+
+    public function test_new_booking_sends_admin_alert_with_today_counts(): void
+    {
+        config(['whatsapp.admin_phone' => '98765 00000, 919812345678, 9876500000']);
+
+        $service = Service::factory()->create([
+            'name' => 'Gold Facial',
+            'category' => 'Skin',
+            'duration_minutes' => 60,
+            'price' => 1200,
+        ]);
+        $otherService = Service::factory()->create(['name' => 'Haircut', 'category' => 'Hair']);
+
+        Booking::factory()->for(Customer::factory()->create(['phone' => '919000000001']))->for($otherService)->confirmed()->create([
+            'booking_code' => 'ABS-2001',
+            'booking_date' => today()->toDateString(),
+            'booking_time' => '15:00:00',
+        ]);
+        Booking::factory()->for(Customer::factory()->create(['phone' => '919000000002']))->for($otherService)->confirmed()->create([
+            'booking_code' => 'ABS-2002',
+            'booking_date' => today()->addDay()->toDateString(),
+            'booking_time' => '16:00:00',
+        ]);
+        Booking::factory()->for(Customer::factory()->create(['phone' => '919000000003']))->for($otherService)->cancelled()->create([
+            'booking_code' => 'ABS-2003',
+            'booking_date' => today()->toDateString(),
+            'booking_time' => '17:00:00',
+        ]);
+
+        $this->bot()->handleMessage(self::PHONE, 'Hi');
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+        $this->bot()->handleMessage(self::PHONE, null, 'date_'.today()->toDateString());
+        $this->bot()->handleMessage(self::PHONE, null, 'time_10:00');
+        $this->bot()->handleMessage(self::PHONE, 'Anjali Gupta');
+
+        $booking = Booking::query()
+            ->whereHas('customer', fn ($query) => $query->where('phone', self::PHONE))
+            ->firstOrFail();
+
+        $adminMessages = array_values(array_filter(
+            $this->sentMessages(),
+            fn (array $message): bool => in_array($message['to'], ['919876500000', '919812345678'], true),
+        ));
+
+        $this->assertCount(2, $adminMessages);
+        $this->assertSame(['919876500000', '919812345678'], array_column($adminMessages, 'to'));
+
+        foreach ($adminMessages as $message) {
+            $this->assertSame('text', $message['type']);
+            $body = $message['text']['body'];
+
+            $this->assertStringContainsString('New Booking Alert', $body);
+            $this->assertStringContainsString('Anjali Gupta', $body);
+            $this->assertStringContainsString(self::PHONE, $body);
+            $this->assertStringContainsString('Gold Facial', $body);
+            $this->assertStringContainsString(today()->format('D, d M Y'), $body);
+            $this->assertStringContainsString('10:00 AM', $body);
+            $this->assertStringContainsString($booking->booking_code, $body);
+            $this->assertStringContainsString('₹1,200', $body);
+            $this->assertStringContainsString("Today's Appointments:* 2", $body);
+            $this->assertStringContainsString('Booked Today:* 3', $body);
+        }
+    }
+
+    public function test_admin_alert_is_skipped_when_admin_phone_is_not_configured(): void
+    {
+        config(['whatsapp.admin_phone' => null]);
+
+        $service = Service::factory()->create(['name' => 'Hair Spa', 'duration_minutes' => 60, 'price' => 800]);
+        Customer::factory()->create(['name' => 'Priya Sharma', 'phone' => self::PHONE]);
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+        $this->bot()->handleMessage(self::PHONE, null, 'svc_'.$service->id);
+        $this->bot()->handleMessage(self::PHONE, null, 'date_'.today()->toDateString());
+        $this->bot()->handleMessage(self::PHONE, null, 'time_10:00');
+
+        $messages = $this->sentMessages();
+        $this->assertNotEmpty($messages);
+
+        foreach ($messages as $message) {
+            $this->assertSame(self::PHONE, $message['to']);
+        }
+
+        $this->assertDatabaseHas('bookings', ['service_id' => $service->id, 'booking_time' => '10:00:00']);
     }
 
     public function test_existing_customer_skips_name_prompt_and_booking_code_increments(): void
@@ -646,6 +740,33 @@ class SalonBotFlowTest extends TestCase
         $session = $this->botSession(self::PHONE);
         $this->assertSame(BotStep::SelectingService, $session->current_step);
         $this->assertSame($parameters['flow_token'], $session->payload['flow_token']);
+    }
+
+    public function test_book_button_falls_back_to_service_list_when_flow_send_fails(): void
+    {
+        $this->configureFlow();
+
+        $service = Service::factory()->create(['name' => 'Gold Facial', 'category' => 'Skin']);
+        Service::factory()->create(['name' => 'Haircut & Styling', 'category' => 'Hair']);
+        $this->failWhatsAppRequests = true;
+
+        $this->bot()->handleMessage(self::PHONE, null, 'btn_book');
+
+        $messages = $this->sentMessages();
+        $this->assertCount(2, $messages);
+        $this->assertSame('flow', $messages[0]['interactive']['type']);
+
+        $fallback = $messages[1];
+        $this->assertSame('interactive', $fallback['type']);
+        $this->assertSame('list', $fallback['interactive']['type']);
+        $this->assertSame('✨ Select Service', $fallback['interactive']['action']['button']);
+
+        $rows = array_merge(...array_column($fallback['interactive']['action']['sections'], 'rows'));
+        $this->assertContains('svc_'.$service->id, array_column($rows, 'id'));
+
+        $session = $this->botSession(self::PHONE);
+        $this->assertSame(BotStep::SelectingService, $session->current_step);
+        $this->assertSame([], $session->payload);
     }
 
     public function test_flow_calendar_starts_from_tomorrow_after_closing_time(): void
