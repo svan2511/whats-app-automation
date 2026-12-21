@@ -366,6 +366,60 @@ class SalonBotFlowTest extends TestCase
         $this->assertDatabaseHas('bookings', ['service_id' => $service->id, 'booking_time' => '10:00:00']);
     }
 
+    public function test_admin_number_cannot_use_the_booking_bot(): void
+    {
+        config(['whatsapp.admin_phone' => '919812345678']);
+
+        $this->bot()->handleIncomingMessage($this->textMessage('Hi', '919812345678'));
+        $this->bot()->handleIncomingMessage($this->interactiveMessage('button_reply', 'btn_book', 'Book Appointment', '919812345678'));
+
+        $messages = $this->sentMessages();
+        $this->assertCount(2, $messages);
+
+        foreach ($messages as $message) {
+            $this->assertSame('919812345678', $message['to']);
+            $this->assertSame('text', $message['type']);
+            $this->assertStringContainsString('Studio Admin Number', $message['text']['body']);
+            $this->assertStringContainsString('cannot make bookings', $message['text']['body']);
+        }
+
+        $this->assertDatabaseCount('whatsapp_sessions', 0);
+        $this->assertDatabaseCount('bookings', 0);
+    }
+
+    public function test_admin_number_cannot_submit_a_booking_flow_response(): void
+    {
+        config(['whatsapp.admin_phone' => '919812345678']);
+
+        $service = Service::factory()->create();
+
+        $this->bot()->handleIncomingMessage([
+            'from' => '919812345678',
+            'id' => 'wamid.admin.flow',
+            'timestamp' => (string) now()->timestamp,
+            'type' => 'interactive',
+            'interactive' => [
+                'type' => 'nfm_reply',
+                'nfm_reply' => [
+                    'name' => 'flow',
+                    'body' => 'Sent',
+                    'response_json' => json_encode([
+                        'flow_token' => 'admin-token',
+                        'service_id' => 'svc_'.$service->id,
+                        'booking_date' => today()->toDateString(),
+                    ]),
+                ],
+            ],
+        ]);
+
+        $message = $this->lastSentMessage();
+        $this->assertSame('text', $message['type']);
+        $this->assertStringContainsString('Studio Admin Number', $message['text']['body']);
+
+        $this->assertDatabaseCount('whatsapp_sessions', 0);
+        $this->assertDatabaseCount('bookings', 0);
+    }
+
     public function test_existing_customer_skips_name_prompt_and_booking_code_increments(): void
     {
         $service = Service::factory()->create(['name' => 'Hair Spa', 'duration_minutes' => 60, 'price' => 800]);
@@ -1043,10 +1097,10 @@ class SalonBotFlowTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private function textMessage(string $body): array
+    private function textMessage(string $body, string $from = self::PHONE): array
     {
         return [
-            'from' => self::PHONE,
+            'from' => $from,
             'id' => 'wamid.in.'.uniqid(),
             'timestamp' => (string) now()->timestamp,
             'type' => 'text',
@@ -1057,10 +1111,10 @@ class SalonBotFlowTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private function interactiveMessage(string $replyType, string $id, string $title): array
+    private function interactiveMessage(string $replyType, string $id, string $title, string $from = self::PHONE): array
     {
         return [
-            'from' => self::PHONE,
+            'from' => $from,
             'id' => 'wamid.in.'.uniqid(),
             'timestamp' => (string) now()->timestamp,
             'type' => 'interactive',

@@ -67,6 +67,12 @@ class SalonBotService
             return;
         }
 
+        if ($this->isAdminPhone($phone)) {
+            $this->sendAdminBookingBlockedNotice($phone);
+
+            return;
+        }
+
         $type = (string) ($message['type'] ?? 'text');
 
         if ($type === 'text') {
@@ -125,6 +131,12 @@ class SalonBotService
         $phone = $this->normalizePhone($phone);
 
         if ($phone === '') {
+            return;
+        }
+
+        if ($this->isAdminPhone($phone)) {
+            $this->sendAdminBookingBlockedNotice($phone);
+
             return;
         }
 
@@ -870,6 +882,25 @@ class SalonBotService
         }
 
         return $phones;
+    }
+
+    private function isAdminPhone(string $phone): bool
+    {
+        return in_array($this->normalizePhone($phone), $this->adminPhones(), true);
+    }
+
+    private function sendAdminBookingBlockedNotice(string $phone): void
+    {
+        $this->whatsApp->sendTextMessage(
+            $phone,
+            implode("\n", [
+                '🙏 *Studio Admin Number*',
+                '',
+                'This number is registered for booking alerts only and cannot make bookings.',
+                '',
+                'Please use a customer WhatsApp number to book an appointment. ✨',
+            ]),
+        );
     }
 
     private function adminBookingAlertText(Booking $booking): string
