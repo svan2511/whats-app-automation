@@ -6,6 +6,7 @@ use App\Services\SalonBotService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -104,6 +105,58 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertSame('EVENT_RECEIVED', $response->getContent());
         Http::assertNothingSent();
         $this->assertDatabaseCount('whatsapp_sessions', 0);
+    }
+
+    public function test_webhook_logs_failed_status_errors_with_delivery_details(): void
+    {
+        Log::spy();
+
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => 'WABA_ID',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'messaging_product' => 'whatsapp',
+                        'metadata' => [
+                            'display_phone_number' => '15550000000',
+                            'phone_number_id' => '1234567890',
+                        ],
+                        'statuses' => [[
+                            'id' => 'wamid.failed-outgoing',
+                            'status' => 'failed',
+                            'timestamp' => '1700000000',
+                            'recipient_id' => '917906951581',
+                            'errors' => [[
+                                'code' => 131047,
+                                'title' => 'Re-engagement message',
+                                'message' => 'More than 24 hours have passed since the recipient last replied.',
+                                'error_data' => [
+                                    'details' => 'Free-form messages can only be sent within 24 hours.',
+                                ],
+                            ]],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+
+        $this->postJson('/webhooks/whatsapp', $payload)->assertOk();
+
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn (string $message, array $context): bool => $message === 'WhatsApp message delivery failed.'
+                && $context['message_id'] === 'wamid.failed-outgoing'
+                && $context['recipient_id'] === '917906951581'
+                && $context['errors'] === [[
+                    'code' => 131047,
+                    'title' => 'Re-engagement message',
+                    'message' => 'More than 24 hours have passed since the recipient last replied.',
+                    'details' => 'Free-form messages can only be sent within 24 hours.',
+                ]])
+            ->once();
+
+        Http::assertNothingSent();
     }
 
     public function test_webhook_still_returns_ok_when_message_processing_throws(): void

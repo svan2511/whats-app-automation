@@ -56,6 +56,7 @@ class WhatsAppWebhookController extends Controller
                     $value = is_array($change) ? ($change['value'] ?? []) : [];
 
                     if (! empty($value['statuses'])) {
+                        $this->logFailedStatuses($value['statuses']);
                         Log::debug('WhatsApp status callback ignored.');
 
                         continue;
@@ -86,5 +87,53 @@ class WhatsAppWebhookController extends Controller
         }
 
         return response('EVENT_RECEIVED', 200)->header('Content-Type', 'text/plain');
+    }
+
+    private function logFailedStatuses(mixed $statuses): void
+    {
+        if (! is_array($statuses)) {
+            return;
+        }
+
+        foreach ($statuses as $status) {
+            if (! is_array($status) || ($status['status'] ?? null) !== 'failed') {
+                continue;
+            }
+
+            Log::error('WhatsApp message delivery failed.', [
+                'message_id' => $status['id'] ?? null,
+                'recipient_id' => $status['recipient_id'] ?? null,
+                'errors' => $this->flattenStatusErrors($status['errors'] ?? []),
+            ]);
+        }
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function flattenStatusErrors(mixed $errors): array
+    {
+        if (! is_array($errors)) {
+            return [];
+        }
+
+        $flattened = [];
+
+        foreach ($errors as $error) {
+            if (! is_array($error)) {
+                continue;
+            }
+
+            $errorData = is_array($error['error_data'] ?? null) ? $error['error_data'] : [];
+
+            $flattened[] = array_filter([
+                'code' => $error['code'] ?? null,
+                'title' => $error['title'] ?? null,
+                'message' => $error['message'] ?? null,
+                'details' => $errorData['details'] ?? null,
+            ], fn (mixed $value): bool => $value !== null);
+        }
+
+        return $flattened;
     }
 }
