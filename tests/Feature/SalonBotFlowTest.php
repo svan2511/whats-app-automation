@@ -37,6 +37,8 @@ class SalonBotFlowTest extends TestCase
             'whatsapp.flow_cta' => 'Book Appointment',
             'whatsapp.flow_mode' => 'published',
             'whatsapp.booking_days_ahead' => 2,
+            'whatsapp.booking_mode' => 'service',
+            'whatsapp.admin_phone' => null,
         ]);
 
         Http::fake(function () {
@@ -565,12 +567,12 @@ class SalonBotFlowTest extends TestCase
         $service = Service::factory()->create(['name' => 'Gold Facial', 'price' => 1200]);
         $customer = Customer::factory()->create(['phone' => self::PHONE]);
 
-        Booking::factory()->for($customer)->for($service)->confirmed()->create([
+        $confirmed = Booking::factory()->for($customer)->for($service)->confirmed()->create([
             'booking_code' => 'ABS-2001',
             'booking_date' => today()->addDay()->toDateString(),
             'booking_time' => '11:00:00',
         ]);
-        Booking::factory()->for($customer)->for($service)->pending()->create([
+        $pending = Booking::factory()->for($customer)->for($service)->pending()->create([
             'booking_code' => 'ABS-2002',
             'booking_date' => today()->toDateString(),
             'booking_time' => '16:00:00',
@@ -593,7 +595,10 @@ class SalonBotFlowTest extends TestCase
 
         $this->bot()->handleMessage(self::PHONE, null, 'btn_my_bookings');
 
-        $message = $this->lastSentMessage();
+        $messages = $this->sentMessages();
+        $this->assertCount(2, $messages);
+
+        $message = $messages[0];
         $this->assertSame('text', $message['type']);
 
         $body = $message['text']['body'];
@@ -604,9 +609,28 @@ class SalonBotFlowTest extends TestCase
         $this->assertStringContainsString('11:00 AM', $body);
         $this->assertStringContainsString('Confirmed', $body);
         $this->assertStringContainsString('Pending', $body);
+        $this->assertStringContainsString('Choose a booking below', $body);
         $this->assertStringNotContainsString('ABS-2003', $body);
         $this->assertStringNotContainsString('ABS-2004', $body);
         $this->assertStringNotContainsString('ABS-2005', $body);
+
+        $list = $messages[1];
+        $this->assertSame('interactive', $list['type']);
+        $this->assertSame('list', $list['interactive']['type']);
+        $this->assertStringContainsString('Manage a booking', $list['interactive']['body']['text']);
+        $this->assertSame('⚙️ Manage', $list['interactive']['action']['button']);
+
+        $rows = $list['interactive']['action']['sections'][0]['rows'];
+        $this->assertSame(['mng_'.$pending->id, 'mng_'.$confirmed->id], array_column($rows, 'id'));
+        $this->assertSame(['ABS-2002', 'ABS-2001'], array_column($rows, 'title'));
+        $this->assertSame(
+            'Gold Facial • '.today()->format('D, d M').' • 4:00 PM',
+            $rows[0]['description'],
+        );
+        $this->assertSame(
+            'Gold Facial • '.today()->addDay()->format('D, d M').' • 11:00 AM',
+            $rows[1]['description'],
+        );
 
         $this->assertSame(BotStep::Idle, $this->botSession(self::PHONE)->current_step);
     }

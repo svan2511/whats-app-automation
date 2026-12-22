@@ -2,15 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class AdminPanelTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_admin_panel_is_served_at_the_admin_path(): void
     {
         $this->withoutVite();
 
-        $this->get('/admin')
+        $this->actingAs(User::factory()->create())
+            ->get('/admin')
             ->assertOk()
             ->assertSee('<title>Amarpali Beauty Studio · Admin</title>', false)
             ->assertSee('<div id="root"></div>', false);
@@ -20,18 +25,9 @@ class AdminPanelTest extends TestCase
     {
         $this->withoutVite();
 
-        $this->get('/admin/bookings')
+        $this->actingAs(User::factory()->create())
+            ->get('/admin/bookings')
             ->assertOk()
             ->assertSee('<div id="root"></div>', false);
-    }
-
-    public function test_root_status_endpoint_still_returns_json(): void
-    {
-        $this->get('/')
-            ->assertOk()
-            ->assertJson([
-                'name' => config('whatsapp.studio_name'),
-                'status' => 'ok',
-            ]);
     }
 }

@@ -1,13 +1,30 @@
+import { LOGIN_PATH } from './router'
+
 const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 
+function csrfToken() {
+  return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? ''
+}
+
 async function request(path, { method = 'GET', body, signal } = {}) {
+  const headers = {
+    Accept: 'application/json',
+    ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+  }
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    const token = csrfToken()
+
+    if (token) {
+      headers['X-CSRF-TOKEN'] = token
+    }
+  }
+
   const response = await fetch(`${API_BASE}${path}`, {
     method,
     signal,
-    headers: {
-      Accept: 'application/json',
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    },
+    headers,
+    credentials: 'same-origin',
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
 
@@ -19,6 +36,15 @@ async function request(path, { method = 'GET', body, signal } = {}) {
   }
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      path !== '/admin/login' &&
+      typeof window !== 'undefined' &&
+      window.location.pathname !== LOGIN_PATH
+    ) {
+      window.location.replace(LOGIN_PATH)
+    }
+
     const error = new Error(payload?.message || `Request failed (${response.status})`)
     error.status = response.status
     error.errors = payload?.errors ?? {}
@@ -42,6 +68,9 @@ export function buildQuery(params) {
 }
 
 export const adminApi = {
+  login: (credentials) => request('/admin/login', { method: 'POST', body: credentials }),
+  logout: () => request('/admin/logout', { method: 'POST' }),
+  getMe: () => request('/admin/me'),
   getDashboard: () => request('/admin/dashboard'),
   getBookings: (filters = {}, signal) => request(`/admin/bookings${buildQuery(filters)}`, { signal }),
   updateBookingStatus: (id, status) =>

@@ -51,6 +51,14 @@ services:
         sync: false
       - key: STUDIO_ADDRESS
         value: "Amarpali Beauty Studio, Main Market Road, Raipur, Chhattisgarh 492001"
+      - key: WHATSAPP_BOOKING_MODE
+        value: service
+      - key: ADMIN_NAME
+        value: "Amarpali Admin"
+      - key: ADMIN_EMAIL
+        value: "admin@amarpali.com"
+      - key: ADMIN_PASSWORD
+        sync: false
 
 databases:
   - name: amarpali-postgres

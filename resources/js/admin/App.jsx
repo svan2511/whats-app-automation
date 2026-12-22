@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import AppLink from './components/AppLink'
+import ErrorBanner from './components/ErrorBanner'
 import Toast from './components/Toast'
 import {
   BookingsIcon,
@@ -7,12 +8,16 @@ import {
   CloseIcon,
   DashboardIcon,
   MenuIcon,
+  PowerIcon,
   ServicesIcon,
   SparklesIcon,
 } from './components/Icons'
-import { adminPath, routeFromLocation } from './lib/router'
+import { adminApi, getErrorMessage } from './lib/api'
+import { LOGIN_PATH, adminPath, isDirectBookingMode, isLoginPath, routeFromLocation } from './lib/router'
+import { primaryButtonClass, secondaryButtonClass } from './lib/styles'
 import DashboardPage from './pages/DashboardPage'
 import BookingsPage from './pages/BookingsPage'
+import LoginPage from './pages/LoginPage'
 import ServicesPage from './pages/ServicesPage'
 
 const NAV_ITEMS = [
@@ -44,9 +49,54 @@ const TODAY_LABEL = new Date().toLocaleDateString('en-IN', {
 })
 
 export default function App() {
+  if (isLoginPath()) {
+    return <LoginPage />
+  }
+
+  return <AdminApp />
+}
+
+function AdminApp() {
   const [route, setRoute] = useState(routeFromLocation)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [toast, setToast] = useState(null)
+  const [user, setUser] = useState(null)
+  const [checkingSession, setCheckingSession] = useState(true)
+  const [sessionError, setSessionError] = useState(null)
+  const [loggingOut, setLoggingOut] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+
+    adminApi
+      .getMe()
+      .then((data) => {
+        if (!cancelled) {
+          setUser(data.user)
+        }
+      })
+      .catch((err) => {
+        if (cancelled) {
+          return
+        }
+
+        if (err.status === 401) {
+          window.location.replace(LOGIN_PATH)
+          return
+        }
+
+        setSessionError(getErrorMessage(err))
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCheckingSession(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     const expectedPath = adminPath(routeFromLocation())
@@ -70,7 +120,57 @@ export default function App() {
     setToast({ id: `${Date.now()}-${Math.random()}`, type, message })
   }, [])
 
-  const current = NAV_ITEMS.find((item) => item.id === route) ?? NAV_ITEMS[0]
+  const handleLogout = async () => {
+    setLoggingOut(true)
+
+    try {
+      await adminApi.logout()
+    } catch {
+      // Ignore errors and always send the user back to the login page.
+    } finally {
+      window.location.assign(LOGIN_PATH)
+    }
+  }
+
+  if (checkingSession) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+        <div className="flex flex-col items-center gap-3 text-stone-300">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-400 to-rose-600 text-white shadow-lg shadow-rose-900/40">
+            <SparklesIcon className="h-6 w-6" />
+          </span>
+          <p className="text-sm font-medium text-stone-400">Checking your session…</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 px-4">
+        <div className="w-full max-w-md space-y-4">
+          <ErrorBanner message={sessionError || 'Unable to load your session.'} />
+          <div className="flex justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className={primaryButtonClass}
+            >
+              Try again
+            </button>
+            <a href={LOGIN_PATH} className={secondaryButtonClass}>
+              Go to login
+            </a>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const navItems = isDirectBookingMode()
+    ? NAV_ITEMS.filter((item) => item.id !== 'services')
+    : NAV_ITEMS
+  const current = navItems.find((item) => item.id === route) ?? navItems[0]
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-800 lg:flex">
@@ -116,7 +216,7 @@ export default function App() {
           <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
             Menu
           </p>
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon
             const active = item.id === route
 
@@ -138,14 +238,28 @@ export default function App() {
           })}
         </nav>
 
-        <div className="m-4 rounded-xl border border-white/10 bg-white/5 p-4">
+        <div className="mx-4 mb-3 rounded-xl border border-white/10 bg-white/5 p-4">
           <p className="text-xs font-semibold text-stone-200">WhatsApp Booking Bot</p>
           <p className="mt-1 text-xs leading-5 text-stone-400">
             Customers book through WhatsApp. Confirmed appointments show up here automatically.
           </p>
         </div>
 
-        <p className="px-5 pb-5 text-[11px] text-stone-500">Admin Panel · Demo</p>
+        <div className="mx-4 mb-4 rounded-xl border border-white/10 bg-white/5 p-4">
+          <p className="truncate text-xs font-semibold text-stone-100">{user.name}</p>
+          <p className="truncate text-xs text-stone-400">{user.email}</p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-stone-200 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <PowerIcon className="h-3.5 w-3.5" />
+            {loggingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+        </div>
+
+        <p className="px-5 pb-5 text-[11px] text-stone-500">Admin Panel</p>
       </aside>
 
       <div className="min-w-0 flex-1">
@@ -176,7 +290,7 @@ export default function App() {
 
         <main className="px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           {route === 'bookings' && <BookingsPage notify={notify} />}
-          {route === 'services' && <ServicesPage notify={notify} />}
+          {route === 'services' && !isDirectBookingMode() && <ServicesPage notify={notify} />}
           {route === 'dashboard' && <DashboardPage notify={notify} />}
         </main>
       </div>

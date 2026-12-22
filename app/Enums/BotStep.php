@@ -10,4 +10,9 @@ enum BotStep: string
     case SelectingTime = 'SELECTING_TIME';
     case ConfirmingBooking = 'CONFIRMING_BOOKING';
     case EnteringName = 'ENTERING_NAME';
+    case ManagingBooking = 'MANAGING_BOOKING';
+    case ReschedulingService = 'RESCHEDULING_SERVICE';
+    case ReschedulingDate = 'RESCHEDULING_DATE';
+    case ReschedulingTime = 'RESCHEDULING_TIME';
+    case ConfirmingCancel = 'CONFIRMING_CANCEL';
 }

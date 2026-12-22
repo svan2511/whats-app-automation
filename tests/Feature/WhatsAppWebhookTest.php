@@ -23,6 +23,8 @@ class WhatsAppWebhookTest extends TestCase
             'whatsapp.phone_number_id' => '1234567890',
             'whatsapp.access_token' => 'test-access-token',
             'whatsapp.verify_token' => 'test-verify-token',
+            'whatsapp.booking_mode' => 'service',
+            'whatsapp.admin_phone' => null,
         ]);
 
         Http::fake([

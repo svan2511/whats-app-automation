@@ -8,6 +8,7 @@ use App\Models\Booking;
 use App\Models\Customer;
 use App\Models\Service;
 use App\Models\WhatsappSession;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,18 @@ class SalonBotService
     private const BTN_SERVICES = 'btn_services';
 
     private const BTN_MY_BOOKINGS = 'btn_my_bookings';
+
+    private const MANAGE_PREFIX = 'mng_';
+
+    private const ACTION_UPDATE = 'act_update';
+
+    private const ACTION_CANCEL = 'act_cancel';
+
+    private const ACTION_BACK = 'act_back';
+
+    private const ACTION_CONFIRM_CANCEL = 'act_confirm_cancel';
+
+    private const ACTION_KEEP_BOOKING = 'act_keep_booking';
 
     private const SERVICE_PREFIX = 'svc_';
 
@@ -164,6 +177,24 @@ class SalonBotService
             return;
         }
 
+        if ($selectionId !== null && str_starts_with($selectionId, self::MANAGE_PREFIX)) {
+            $this->handleManageBookingSelection($phone, $session, $selectionId);
+
+            return;
+        }
+
+        if ($selectionId !== null && in_array($selectionId, [
+            self::ACTION_UPDATE,
+            self::ACTION_CANCEL,
+            self::ACTION_BACK,
+            self::ACTION_CONFIRM_CANCEL,
+            self::ACTION_KEEP_BOOKING,
+        ], true)) {
+            $this->handleBookingAction($phone, $session, $selectionId);
+
+            return;
+        }
+
         if ($this->isWelcomeKeyword($text)) {
             $this->sendWelcomeMenu($phone, $session);
 
@@ -181,6 +212,10 @@ class SalonBotService
             BotStep::SelectingDate => $this->handleDateSelection($phone, $session, $selectionId),
             BotStep::SelectingTime => $this->handleTimeSelection($phone, $session, $selectionId),
             BotStep::EnteringName => $this->handleNameEntry($phone, $session, $text),
+            BotStep::ReschedulingService => $this->handleRescheduleServiceSelection($phone, $session, $selectionId),
+            BotStep::ReschedulingDate => $this->handleRescheduleDateSelection($phone, $session, $selectionId),
+            BotStep::ReschedulingTime => $this->handleRescheduleTimeSelection($phone, $session, $selectionId),
+            BotStep::ConfirmingCancel => $this->sendWelcomeMenu($phone, $session),
             default => $this->sendWelcomeMenu($phone, $session),
         };
     }
@@ -245,19 +280,27 @@ class SalonBotService
     {
         $this->updateSession($session, BotStep::Idle);
 
+        $buttons = [
+            ['id' => self::BTN_BOOK, 'title' => '📅 Book Appointment'],
+        ];
+
+        if (! $this->isDirectBookingMode()) {
+            $buttons[] = ['id' => self::BTN_SERVICES, 'title' => '💎 Service Menu'];
+        }
+
+        $buttons[] = ['id' => self::BTN_MY_BOOKINGS, 'title' => '📋 My Bookings'];
+
         $this->whatsApp->sendInteractiveButtons(
             $phone,
             implode("\n", [
                 '✨ *Welcome to '.$this->studioName().'* ✨',
                 '',
                 'Where beauty meets elegance. 💫',
-                'Book your appointment, explore our services, or check your upcoming visits — right here on WhatsApp.',
+                $this->isDirectBookingMode()
+                    ? 'Book your appointment or check your upcoming visits — right here on WhatsApp.'
+                    : 'Book your appointment, explore our services, or check your upcoming visits — right here on WhatsApp.',
             ]),
-            [
-                ['id' => self::BTN_BOOK, 'title' => '📅 Book Appointment'],
-                ['id' => self::BTN_SERVICES, 'title' => '💎 Service Menu'],
-                ['id' => self::BTN_MY_BOOKINGS, 'title' => '📋 My Bookings'],
-            ],
+            $buttons,
         );
     }
 
@@ -276,6 +319,21 @@ class SalonBotService
 
     private function handleServicesList(string $phone, WhatsappSession $session): void
     {
+        if ($this->isDirectBookingMode()) {
+            $this->whatsApp->sendTextMessage(
+                $phone,
+                implode("\n", [
+                    '✨ *No service selection needed!*',
+                    '',
+                    'Just choose a date and time for your appointment. 📅',
+                ]),
+            );
+
+            $this->startBooking($phone, $session);
+
+            return;
+        }
+
         $this->updateSession($session, BotStep::Idle);
 
         $services = $this->activeServices();
@@ -318,6 +376,16 @@ class SalonBotService
 
     private function startBooking(string $phone, WhatsappSession $session): void
     {
+        if ($this->isDirectBookingMode()) {
+            $service = Service::directBookingService();
+
+            $this->updateSession($session, BotStep::SelectingDate, ['service_id' => $service->id]);
+
+            $this->sendDateOptions($phone, $session);
+
+            return;
+        }
+
         if ($this->activeServices()->isEmpty()) {
             $this->updateSession($session, BotStep::Idle);
             $this->whatsApp->sendTextMessage(
@@ -452,6 +520,12 @@ class SalonBotService
 
     private function handleServiceSelection(string $phone, WhatsappSession $session, ?string $selectionId): void
     {
+        if ($this->isDirectBookingMode()) {
+            $this->startBooking($phone, $session);
+
+            return;
+        }
+
         $serviceId = $this->extractPrefixedId($selectionId, self::SERVICE_PREFIX);
         $service = $serviceId !== null && ctype_digit($serviceId)
             ? Service::query()->find((int) $serviceId)
@@ -482,6 +556,23 @@ class SalonBotService
             return;
         }
 
+        $this->whatsApp->sendInteractiveButtons(
+            $phone,
+            implode("\n", [
+                '📅 *Pick your preferred day*',
+                '',
+                'When would you like to visit us?',
+            ]),
+            $this->buildDateButtons($dates),
+        );
+    }
+
+    /**
+     * @param  array<int, Carbon>  $dates
+     * @return array<int, array{id: string, title: string}>
+     */
+    private function buildDateButtons(array $dates): array
+    {
         $labels = [0 => '🌞 Today', 1 => '⛅ Tomorrow', 2 => '⏩ Day After'];
         $buttons = [];
 
@@ -495,15 +586,7 @@ class SalonBotService
             ];
         }
 
-        $this->whatsApp->sendInteractiveButtons(
-            $phone,
-            implode("\n", [
-                '📅 *Pick your preferred day*',
-                '',
-                'When would you like to visit us?',
-            ]),
-            $buttons,
-        );
+        return $buttons;
     }
 
     private function handleDateSelection(string $phone, WhatsappSession $session, ?string $selectionId): void
@@ -551,6 +634,12 @@ class SalonBotService
 
         $session = $this->getSession($phone);
         $session->forceFill(['last_interaction_at' => now()])->save();
+
+        if ($this->isDirectBookingMode()) {
+            $this->startBooking($phone, $session);
+
+            return;
+        }
 
         $response = $this->decodeFlowResponse($responseJson);
 
@@ -670,6 +759,14 @@ class SalonBotService
             return;
         }
 
+        $this->sendTimeSlotList($phone, $slots, $service, $date, '🕰️ *Choose your time*');
+    }
+
+    /**
+     * @param  array<int, string>  $slots
+     */
+    private function sendTimeSlotList(string $phone, array $slots, Service $service, Carbon $date, string $heading): void
+    {
         $rows = [];
 
         foreach ($slots as $slot) {
@@ -683,7 +780,7 @@ class SalonBotService
         $this->whatsApp->sendInteractiveList(
             $phone,
             implode("\n", [
-                '🕰️ *Choose your time*',
+                $heading,
                 '',
                 'Available slots for '.$date->format('D, d M').':',
             ]),
@@ -946,20 +1043,72 @@ class SalonBotService
         ]);
     }
 
+    private function notifyAdminOfBookingChange(Booking $booking, string $event): void
+    {
+        $adminPhones = $this->adminPhones();
+
+        if ($adminPhones === []) {
+            return;
+        }
+
+        $message = $this->adminBookingChangeAlertText($booking, $event);
+
+        foreach ($adminPhones as $adminPhone) {
+            $this->whatsApp->sendTextMessage($adminPhone, $message);
+        }
+    }
+
+    private function adminBookingChangeAlertText(Booking $booking, string $event): string
+    {
+        $customer = $booking->customer;
+        $service = $booking->service;
+        $isCancelled = $event === 'cancelled';
+
+        $lines = [
+            $isCancelled ? '❌ *Booking Cancelled Alert*' : '🔄 *Booking Updated Alert*',
+            '',
+            '👤 *Customer:* '.($customer?->name ?? 'Guest'),
+            '📞 *Phone:* '.($customer?->phone ?? '-'),
+            '💆 *Service:* '.($service?->name ?? 'Service'),
+            '📅 *Date:* '.($booking->booking_date?->format('D, d M Y') ?? '-'),
+            '🕰️ *Time:* '.($booking->booking_time_formatted ?? '-'),
+            '🎟️ *Booking ID:* '.$booking->booking_code,
+        ];
+
+        if ($service !== null) {
+            $lines[] = '💰 *Amount:* '.$service->price_formatted;
+        }
+
+        return implode("\n", [
+            ...$lines,
+            '',
+            self::DIVIDER,
+            $isCancelled
+                ? '❌ Customer has cancelled this appointment.'
+                : '✅ Customer has been notified of the new details.',
+        ]);
+    }
+
     /**
      * Generate available hourly slots between opening and closing time, skipping booked and past slots.
      *
      * @return array<int, string>
      */
-    public function availableTimeSlots(Carbon $date): array
+    public function availableTimeSlots(Carbon $date, ?int $ignoreBookingId = null): array
     {
         if ($date->lt(today())) {
             return [];
         }
 
-        $bookedSlots = Booking::query()
+        $bookingsQuery = Booking::query()
             ->whereDate('booking_date', $date->toDateString())
-            ->blockingSlots()
+            ->blockingSlots();
+
+        if ($ignoreBookingId !== null) {
+            $bookingsQuery->whereKeyNot($ignoreBookingId);
+        }
+
+        $bookedSlots = $bookingsQuery
             ->pluck('booking_time')
             ->map(fn (string $time): string => Carbon::parse($time)->format('H:i'))
             ->all();
@@ -1037,9 +1186,446 @@ class SalonBotService
 
         $lines[] = '';
         $lines[] = self::DIVIDER;
-        $lines[] = '💬 Reply *MENU* anytime to manage your bookings.';
+        $lines[] = '💬 Choose a booking below to update or cancel it.';
 
         $this->whatsApp->sendTextMessage($phone, trim(implode("\n", $lines)));
+
+        $rows = $bookings
+            ->values()
+            ->map(fn (Booking $booking): array => [
+                'id' => self::MANAGE_PREFIX.$booking->id,
+                'title' => $booking->booking_code,
+                'description' => implode(' • ', [
+                    $booking->service?->name ?? 'Service',
+                    $booking->booking_date->format('D, d M'),
+                    Carbon::parse($booking->booking_time)->format('g:i A'),
+                ]),
+            ])
+            ->all();
+
+        $this->whatsApp->sendInteractiveList(
+            $phone,
+            implode("\n", [
+                '⚙️ *Manage a booking*',
+                '',
+                'Select the appointment you would like to update or cancel.',
+            ]),
+            '⚙️ Manage',
+            [
+                ['title' => '🎟️ Upcoming Bookings', 'rows' => $rows],
+            ],
+        );
+    }
+
+    private function handleManageBookingSelection(string $phone, WhatsappSession $session, string $selectionId): void
+    {
+        $bookingId = $this->extractPrefixedId($selectionId, self::MANAGE_PREFIX);
+
+        $booking = $bookingId !== null && ctype_digit($bookingId)
+            ? $this->resolveManageableBooking($phone, (int) $bookingId)
+            : null;
+
+        if ($booking === null) {
+            $this->updateSession($session, BotStep::Idle);
+
+            $this->whatsApp->sendTextMessage(
+                $phone,
+                implode("\n", [
+                    '🙏 *Booking not found*',
+                    '',
+                    'That booking is no longer available to manage. Reply *MENU* to see your upcoming bookings.',
+                ]),
+            );
+
+            return;
+        }
+
+        $this->sendManageBookingActions($phone, $session, $booking);
+    }
+
+    private function sendManageBookingActions(string $phone, WhatsappSession $session, Booking $booking): void
+    {
+        $booking->loadMissing(['service', 'customer']);
+
+        $this->updateSession($session, BotStep::ManagingBooking, ['booking_id' => $booking->id]);
+
+        $this->whatsApp->sendInteractiveButtons(
+            $phone,
+            implode("\n", [
+                '⚙️ *Manage Booking*',
+                '',
+                '🎟️ *Booking ID:* '.$booking->booking_code,
+                '💆 *Service:* '.($booking->service?->name ?? 'N/A'),
+                '📅 *Date:* '.$booking->booking_date->format('D, d M Y'),
+                '🕰️ *Time:* '.Carbon::parse($booking->booking_time)->format('g:i A'),
+                '',
+                'What would you like to do?',
+            ]),
+            [
+                ['id' => self::ACTION_UPDATE, 'title' => '✏️ Update Booking'],
+                ['id' => self::ACTION_CANCEL, 'title' => '❌ Cancel Booking'],
+                ['id' => self::ACTION_BACK, 'title' => '⬅️ Back to Menu'],
+            ],
+        );
+    }
+
+    private function handleBookingAction(string $phone, WhatsappSession $session, string $action): void
+    {
+        $booking = $this->resolvePayloadBooking($phone, $session->payload ?? []);
+
+        if ($booking === null) {
+            $this->sendWelcomeMenu($phone, $session);
+
+            return;
+        }
+
+        if ($action === self::ACTION_BACK) {
+            $this->sendWelcomeMenu($phone, $session);
+
+            return;
+        }
+
+        if ($session->current_step === BotStep::ManagingBooking) {
+            if ($action === self::ACTION_UPDATE) {
+                $this->startBookingUpdate($phone, $session, $booking);
+
+                return;
+            }
+
+            if ($action === self::ACTION_CANCEL) {
+                $this->sendCancelConfirmation($phone, $session, $booking);
+
+                return;
+            }
+        }
+
+        if ($session->current_step === BotStep::ConfirmingCancel) {
+            if ($action === self::ACTION_CONFIRM_CANCEL) {
+                $this->cancelBooking($phone, $session, $booking);
+
+                return;
+            }
+
+            if ($action === self::ACTION_KEEP_BOOKING) {
+                $this->keepBooking($phone, $session, $booking);
+
+                return;
+            }
+        }
+
+        $this->sendWelcomeMenu($phone, $session);
+    }
+
+    private function startBookingUpdate(string $phone, WhatsappSession $session, Booking $booking): void
+    {
+        if ($this->isDirectBookingMode()) {
+            $service = Service::directBookingService();
+
+            $this->updateSession($session, BotStep::ReschedulingDate, [
+                'booking_id' => $booking->id,
+                'service_id' => $service->id,
+            ]);
+
+            $this->sendRescheduleDateOptions($phone, $session, $booking);
+
+            return;
+        }
+
+        $this->updateSession($session, BotStep::ReschedulingService, ['booking_id' => $booking->id]);
+
+        $this->sendServiceList($phone, implode("\n", [
+            '✏️ *Update Booking* — '.$booking->booking_code,
+            '',
+            'Which service would you like to switch to?',
+        ]));
+    }
+
+    private function handleRescheduleServiceSelection(string $phone, WhatsappSession $session, ?string $selectionId): void
+    {
+        $booking = $this->resolvePayloadBooking($phone, $session->payload ?? []);
+
+        if ($booking === null) {
+            $this->sendWelcomeMenu($phone, $session);
+
+            return;
+        }
+
+        $serviceId = $this->extractPrefixedId($selectionId, self::SERVICE_PREFIX);
+        $service = $serviceId !== null && ctype_digit($serviceId)
+            ? Service::query()->find((int) $serviceId)
+            : null;
+
+        if ($service === null || ! $service->is_active) {
+            $this->whatsApp->sendTextMessage($phone, '🙏 *Oops!* Please choose a service from the list below.');
+
+            $this->sendServiceList($phone, '💇‍♀️ Which service would you like to switch to?');
+
+            return;
+        }
+
+        $this->updateSession($session, BotStep::ReschedulingDate, [
+            'booking_id' => $booking->id,
+            'service_id' => $service->id,
+        ]);
+
+        $this->sendRescheduleDateOptions($phone, $session, $booking);
+    }
+
+    private function sendRescheduleDateOptions(string $phone, WhatsappSession $session, Booking $booking): void
+    {
+        $dates = $this->bookableDates($booking->id);
+
+        if ($dates === []) {
+            $this->updateSession($session, BotStep::Idle);
+
+            $this->whatsApp->sendTextMessage($phone, $this->noSlotsAvailableText());
+
+            return;
+        }
+
+        $this->whatsApp->sendInteractiveButtons(
+            $phone,
+            implode("\n", [
+                '📅 *Pick a new day* — '.$booking->booking_code,
+                '',
+                'When would you like to reschedule your appointment?',
+            ]),
+            $this->buildDateButtons($dates),
+        );
+    }
+
+    private function handleRescheduleDateSelection(string $phone, WhatsappSession $session, ?string $selectionId): void
+    {
+        $payload = $session->payload ?? [];
+        $booking = $this->resolvePayloadBooking($phone, $payload);
+        $service = $this->resolvePayloadService($payload);
+
+        if ($booking === null || $service === null) {
+            $this->sendWelcomeMenu($phone, $session);
+
+            return;
+        }
+
+        $date = $this->parseDate($this->extractPrefixedId($selectionId, self::DATE_PREFIX));
+
+        if ($date === null || ! $this->isDateInBookingWindow($date)) {
+            $this->whatsApp->sendTextMessage($phone, '📅 Please choose one of the available dates below.');
+
+            $this->sendRescheduleDateOptions($phone, $session, $booking);
+
+            return;
+        }
+
+        $this->updateSession($session, BotStep::ReschedulingTime, [
+            'booking_id' => $booking->id,
+            'service_id' => $service->id,
+            'date' => $date->toDateString(),
+        ]);
+
+        $this->sendRescheduleTimeOptions($phone, $session, $booking, $service, $date);
+    }
+
+    private function sendRescheduleTimeOptions(
+        string $phone,
+        WhatsappSession $session,
+        Booking $booking,
+        Service $service,
+        Carbon $date,
+    ): void {
+        $slots = $this->availableTimeSlots($date, $booking->id);
+
+        if ($slots === []) {
+            $this->updateSession($session, BotStep::ReschedulingDate, [
+                'booking_id' => $booking->id,
+                'service_id' => $service->id,
+            ]);
+
+            $this->whatsApp->sendTextMessage(
+                $phone,
+                '😔 Sorry, all slots on '.$date->format('D, d M').' are already booked. Please choose another date.',
+            );
+
+            $this->sendRescheduleDateOptions($phone, $session, $booking);
+
+            return;
+        }
+
+        $this->sendTimeSlotList($phone, $slots, $service, $date, '🕰️ *Choose a new time*');
+    }
+
+    private function handleRescheduleTimeSelection(string $phone, WhatsappSession $session, ?string $selectionId): void
+    {
+        $payload = $session->payload ?? [];
+        $booking = $this->resolvePayloadBooking($phone, $payload);
+        $service = $this->resolvePayloadService($payload);
+        $date = $this->parseDate($payload['date'] ?? null);
+
+        if ($booking === null || $service === null || $date === null) {
+            $this->sendWelcomeMenu($phone, $session);
+
+            return;
+        }
+
+        $rawTime = $this->extractPrefixedId($selectionId, self::TIME_PREFIX);
+        $slots = $this->availableTimeSlots($date, $booking->id);
+
+        if ($rawTime === null || ! in_array($rawTime, $slots, true)) {
+            $this->whatsApp->sendTextMessage(
+                $phone,
+                '⚠️ That time slot is no longer available. Please pick another one below.',
+            );
+
+            $this->sendRescheduleTimeOptions($phone, $session, $booking, $service, $date);
+
+            return;
+        }
+
+        try {
+            $updated = DB::transaction(function () use ($booking, $service, $date, $rawTime): bool {
+                $slotTaken = Booking::query()
+                    ->whereDate('booking_date', $date->toDateString())
+                    ->blockingSlots()
+                    ->whereKeyNot($booking->id)
+                    ->get(['booking_time'])
+                    ->contains(fn (Booking $existing): bool => Carbon::parse($existing->booking_time)->format('H:i') === $rawTime);
+
+                if ($slotTaken) {
+                    return false;
+                }
+
+                $booking->update([
+                    'service_id' => $service->id,
+                    'booking_date' => $date->toDateString(),
+                    'booking_time' => $rawTime.':00',
+                    'reminder_sent' => false,
+                ]);
+
+                return true;
+            }, 3);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            $this->whatsApp->sendTextMessage(
+                $phone,
+                '😔 Something went wrong while updating your booking. Please try again in a moment.',
+            );
+
+            return;
+        }
+
+        if (! $updated) {
+            $this->updateSession($session, BotStep::ReschedulingTime, [
+                'booking_id' => $booking->id,
+                'service_id' => $service->id,
+                'date' => $date->toDateString(),
+            ]);
+
+            $this->whatsApp->sendTextMessage(
+                $phone,
+                '⏳ Sorry, that slot was just booked by someone else. Please choose another time.',
+            );
+
+            $this->sendRescheduleTimeOptions($phone, $session, $booking, $service, $date);
+
+            return;
+        }
+
+        $this->updateSession($session, BotStep::Idle);
+
+        $booking->refresh()->loadMissing(['customer', 'service']);
+
+        $this->whatsApp->sendInteractiveButtons($phone, $this->bookingUpdatedText($booking), [
+            ['id' => self::BTN_BOOK, 'title' => '📅 Book Another'],
+            ['id' => self::BTN_MY_BOOKINGS, 'title' => '📋 My Bookings'],
+        ]);
+
+        $this->notifyAdminOfBookingChange($booking, 'updated');
+    }
+
+    private function sendCancelConfirmation(string $phone, WhatsappSession $session, Booking $booking): void
+    {
+        $booking->loadMissing('service');
+
+        $this->updateSession($session, BotStep::ConfirmingCancel, ['booking_id' => $booking->id]);
+
+        $this->whatsApp->sendInteractiveButtons(
+            $phone,
+            implode("\n", [
+                '❌ *Cancel Booking?*',
+                '',
+                'Are you sure you want to cancel this appointment?',
+                '',
+                '🎟️ *Booking ID:* '.$booking->booking_code,
+                '💆 *Service:* '.($booking->service?->name ?? 'N/A'),
+                '📅 *Date:* '.$booking->booking_date->format('D, d M Y'),
+                '🕰️ *Time:* '.Carbon::parse($booking->booking_time)->format('g:i A'),
+            ]),
+            [
+                ['id' => self::ACTION_CONFIRM_CANCEL, 'title' => '✅ Yes, Cancel'],
+                ['id' => self::ACTION_KEEP_BOOKING, 'title' => '⬅️ Keep Booking'],
+            ],
+        );
+    }
+
+    private function cancelBooking(string $phone, WhatsappSession $session, Booking $booking): void
+    {
+        $booking->update(['status' => BookingStatus::Cancelled]);
+
+        $this->updateSession($session, BotStep::Idle);
+
+        $booking->refresh()->loadMissing(['customer', 'service']);
+
+        $this->whatsApp->sendInteractiveButtons($phone, $this->bookingCancelledText($booking), [
+            ['id' => self::BTN_BOOK, 'title' => '📅 Book Again'],
+            ['id' => self::BTN_MY_BOOKINGS, 'title' => '📋 My Bookings'],
+        ]);
+
+        $this->notifyAdminOfBookingChange($booking, 'cancelled');
+    }
+
+    private function keepBooking(string $phone, WhatsappSession $session, Booking $booking): void
+    {
+        $this->updateSession($session, BotStep::Idle);
+
+        $this->whatsApp->sendInteractiveButtons(
+            $phone,
+            implode("\n", [
+                '👍 *Booking Kept*',
+                '',
+                'No problem — your booking *'.$booking->booking_code.'* is safe. See you soon! 🌸',
+            ]),
+            [
+                ['id' => self::BTN_MY_BOOKINGS, 'title' => '📋 My Bookings'],
+                ['id' => self::BTN_BOOK, 'title' => '📅 Book Appointment'],
+            ],
+        );
+    }
+
+    private function resolveManageableBooking(string $phone, int $bookingId): ?Booking
+    {
+        return Booking::query()
+            ->whereKey($bookingId)
+            ->whereHas('customer', fn (Builder $query) => $query->where('phone', $phone))
+            ->whereIn('status', [
+                BookingStatus::Pending->value,
+                BookingStatus::Confirmed->value,
+            ])
+            ->upcoming()
+            ->first();
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function resolvePayloadBooking(string $phone, array $payload): ?Booking
+    {
+        $bookingId = $payload['booking_id'] ?? null;
+
+        if (! is_numeric($bookingId)) {
+            return null;
+        }
+
+        return $this->resolveManageableBooking($phone, (int) $bookingId);
     }
 
     private function generateBookingCode(): string
@@ -1083,6 +1669,56 @@ class SalonBotService
             '🕘 *Timings:* '.$this->openingHoursText(),
             '',
             "We can't wait to pamper you! 🌸",
+        ]);
+    }
+
+    private function bookingUpdatedText(Booking $booking): string
+    {
+        $booking->loadMissing(['service', 'customer']);
+        $service = $booking->service;
+        $customerName = $booking->customer?->name;
+
+        return implode("\n", [
+            '✅ *Booking Updated*',
+            '',
+            filled($customerName)
+                ? "Thank you, {$customerName}! Your appointment has been rescheduled. 💫"
+                : 'Your appointment has been rescheduled. 💫',
+            '',
+            self::DIVIDER,
+            '🎟️ *Booking ID:* '.$booking->booking_code,
+            '💆 *Service:* '.($service?->name ?? 'N/A'),
+            '📅 *Date:* '.$booking->booking_date->format('D, d M Y'),
+            '🕰️ *Time:* '.Carbon::parse($booking->booking_time)->format('g:i A'),
+            '💰 *Amount:* '.($service?->price_formatted ?? 'N/A'),
+            self::DIVIDER,
+            '',
+            '📍 *Studio Address:*',
+            (string) config('whatsapp.studio_address'),
+            '',
+            '🕘 *Timings:* '.$this->openingHoursText(),
+            '',
+            "We can't wait to see you! 🌸",
+        ]);
+    }
+
+    private function bookingCancelledText(Booking $booking): string
+    {
+        $booking->loadMissing('service');
+
+        return implode("\n", [
+            '❌ *Booking Cancelled*',
+            '',
+            'Your appointment has been cancelled as requested.',
+            '',
+            self::DIVIDER,
+            '🎟️ *Booking ID:* '.$booking->booking_code,
+            '💆 *Service:* '.($booking->service?->name ?? 'N/A'),
+            '📅 *Date:* '.$booking->booking_date->format('D, d M Y'),
+            '🕰️ *Time:* '.Carbon::parse($booking->booking_time)->format('g:i A'),
+            self::DIVIDER,
+            '',
+            'Changed your mind? Reply *BOOK* anytime to reserve a new slot. ✨',
         ]);
     }
 
@@ -1208,9 +1844,14 @@ class SalonBotService
         return $date->toDateString() === $value ? $date : null;
     }
 
+    public function isDirectBookingMode(): bool
+    {
+        return strtolower(trim((string) config('whatsapp.booking_mode', 'service'))) === 'direct';
+    }
+
     private function isFlowConfigured(): bool
     {
-        return filled(config('whatsapp.flow_id'));
+        return ! $this->isDirectBookingMode() && filled(config('whatsapp.flow_id'));
     }
 
     private function bookingWindowDays(): int
@@ -1228,14 +1869,14 @@ class SalonBotService
      *
      * @return array<int, Carbon>
      */
-    private function bookableDates(): array
+    private function bookableDates(?int $ignoreBookingId = null): array
     {
         $dates = [];
 
         for ($offset = 0; $offset <= $this->bookingWindowDays(); $offset++) {
             $date = today()->addDays($offset);
 
-            if ($this->availableTimeSlots($date) !== []) {
+            if ($this->availableTimeSlots($date, $ignoreBookingId) !== []) {
                 $dates[] = $date;
             }
         }

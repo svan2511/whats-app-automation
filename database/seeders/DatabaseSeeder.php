@@ -15,6 +15,14 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
+        $this->call(AdminUserSeeder::class);
+
+        if (strtolower(trim((string) config('whatsapp.booking_mode', 'service'))) === 'direct') {
+            $this->call(DirectBookingServiceSeeder::class);
+
+            return;
+        }
+
         $services = [
             ['name' => 'Haircut & Styling', 'category' => 'Hair', 'duration_minutes' => 45, 'price' => 350],
             ['name' => 'Hair Spa', 'category' => 'Hair', 'duration_minutes' => 60, 'price' => 800],

@@ -71,6 +71,28 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Booking Mode & Direct Booking
+    |--------------------------------------------------------------------------
+    |
+    | "service" mode lets customers pick from the salon service menu.
+    | "direct" mode is for businesses like clinics where every booking uses
+    | a single default service, so the service selection step is skipped
+    | and the WhatsApp Flow stays disabled.
+    |
+    */
+
+    'booking_mode' => env('WHATSAPP_BOOKING_MODE', 'service'),
+
+    'direct_service_name' => env('WHATSAPP_DIRECT_SERVICE_NAME', 'General Consultation'),
+
+    'direct_service_category' => env('WHATSAPP_DIRECT_SERVICE_CATEGORY', 'Appointment'),
+
+    'direct_service_duration_minutes' => (int) env('WHATSAPP_DIRECT_SERVICE_DURATION_MINUTES', 30),
+
+    'direct_service_price' => (float) env('WHATSAPP_DIRECT_SERVICE_PRICE', 0),
+
+    /*
+    |--------------------------------------------------------------------------
     | Booking Window & WhatsApp Flow
     |--------------------------------------------------------------------------
     |

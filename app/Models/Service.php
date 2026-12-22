@@ -53,4 +53,33 @@ class Service extends Model
 
         return '₹'.number_format($price, $decimals);
     }
+
+    /**
+     * Get (or create) the single service used for direct bookings and make sure it is active.
+     */
+    public static function directBookingService(): self
+    {
+        $name = trim((string) config('whatsapp.direct_service_name'));
+        $name = $name !== '' ? $name : 'General Consultation';
+
+        $category = trim((string) config('whatsapp.direct_service_category'));
+        $category = $category !== '' ? $category : 'Appointment';
+
+        /** @var self $service */
+        $service = self::query()->firstOrCreate(
+            ['name' => $name],
+            [
+                'category' => $category,
+                'duration_minutes' => max(1, (int) config('whatsapp.direct_service_duration_minutes', 30)),
+                'price' => max(0, (float) config('whatsapp.direct_service_price', 0)),
+                'is_active' => true,
+            ],
+        );
+
+        if (! $service->is_active) {
+            $service->update(['is_active' => true]);
+        }
+
+        return $service;
+    }
 }
